@@ -6,20 +6,23 @@
 //   options for `vault`: --vault <path>  --maps-dir <path>  --map <name>=<repo>[:<notes folder>,...] (repeatable)
 //   scaffold: --vault <path>   git: --vault <path> [--commit]   schedule: --every weekly|daily|off [--no-enable]
 //   guard: --vault <path> [--private <path>]... [--hook]   undo: --vault <path> [--no-enable]   repo-pointer: --repo <path> --note <vault note> [--vault <path>]
+//   conventions: --vault <path> --set <role>=<path> (repeatable)   scaffold also takes --only <role,...>   git also takes --synced-ok
+//   Any command accepts --platform win32|linux to show that platform's form (plan/survey only; apply acts on the real platform).
 // Never installs Obsidian, Node or uv: it stops and prints how to get them.
-import { spawnSync } from 'node:child_process';
+import './platform.mjs';
 import {
   chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
-  BIN, HOME, PATH_FIX, PLUGIN, configPath, duplicates, expand, installCmds, onPath, readConfig, runCheck, sh, sha256, tooling,
+  BIN, DEFAULT_CONV, HOME, PATH_FIX, PLUGIN, PREFIX, basename, configPath, dirname, duplicates, expand, installArgvs, join, onPath, pluginFile,
+  readConfig, readConventions, relative, resolve, run, runCheck, sh, sha256, tooling,
 } from './check.mjs';
+import { execInherit, findProgram } from './run.mjs';
 
 const STEPS = ['install', 'vault', 'scaffold', 'git', 'guard', 'schedule', 'verify'];
-const APPLY_ONLY = ['undo', 'repo-pointer'];
+const APPLY_ONLY = ['undo', 'repo-pointer', 'conventions'];
 const t = tooling();
 const entry = (id) => t.entries.find((e) => e.id === id);
 const say = (s = '') => console.log(s);
@@ -62,8 +65,8 @@ async function installRtk(e) {
   const tmp = mkdtempSync(join(tmpdir(), 'vault-kit-rtk-'));
   try {
     writeFileSync(join(tmp, asset), buf);
-    const x = spawnSync('tar', ['-xf', asset], { cwd: tmp, encoding: 'utf8' });
-    if (x.status !== 0) die(`could not unpack ${asset}: ${x.stderr}`);
+    const x = run('tar', ['-xf', asset], { cwd: tmp });
+    if (!x.ok) die(`could not unpack ${asset}: ${x.out}`);
     const name = e.download.binary[process.platform] ?? e.download.binary.default;
     mkdirSync(BIN, { recursive: true });
     copyFileSync(join(tmp, name), join(BIN, name));
@@ -105,7 +108,7 @@ async function applyInstall() {
       say(`install  ${e.id}`);
       if (e.id === 'rtk') await installRtk(e);
       else if (e.id === 'bge-model') await installModel(e);
-      else for (const c of installCmds(e)) { const r = sh(c); say(`  $ ${c}`); if (!r.ok) die(r.out); }
+      else for (const a of installArgvs(e)) { const r = run(a[0], a.slice(1)); say(`  $ ${a.join(' ')}`); if (!r.ok) die(r.out); }
     }
     if (e.id === 'graphify') ensureGraphifySkill();
   }
@@ -123,7 +126,7 @@ function planInstall() {
     say(`  install  ${e.id}`);
     if (e.id === 'rtk') say(`           download ${e.download.assets[platformKey] ?? '(none for this platform)'} from the v${e.version} release, check sha256 against checksums.txt, copy to ${BIN}`);
     else if (e.id === 'bge-model') for (const f of e.download.files) say(`           download ${f.name} at the pinned commit, require sha256 ${f.sha256.slice(0, 12)}..., into ${expand(e.download.dir)}`);
-    else for (const c of installCmds(e)) say(`           $ ${c}`);
+    else for (const a of installArgvs(e)) say(`           $ ${a.join(' ')}`);
   }
   say(`  then     run \`graphify --version\` once and make sure ${entry('graphify').skill.line} is in ${entry('graphify').skill.path}`);
 }
@@ -134,7 +137,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '--vault') o.vault = argv[++i]; else if (k === '--maps-dir') o.mapsDir = argv[++i]; else if (k === '--map') o.maps.push(argv[++i]);
-    else if (k === '--every') o.every = argv[++i]; else if (k === '--repo') o.repo = argv[++i]; else if (k === '--note') o.note = argv[++i]; else if (k === '--private') (o.priv ??= []).push(argv[++i]); else if (k === '--hook') o.hook = true;
+    else if (k === '--every') o.every = argv[++i]; else if (k === '--repo') o.repo = argv[++i]; else if (k === '--note') o.note = argv[++i]; else if (k === '--private') (o.priv ??= []).push(argv[++i]); else if (k === '--hook') o.hook = true; else if (k === '--only') o.only = argv[++i]; else if (k === '--synced-ok') o.syncedOk = true; else if (k === '--set') (o.sets ??= []).push(argv[++i]);
     else if (k === '--commit') o.commit = true; else if (k === '--no-enable') o.noEnable = true;
     else die(`unknown option ${k}`);
   }
@@ -165,7 +168,7 @@ function planVault(argv) {
   const cfg = nextConfig(parseArgs(argv)); const text = JSON.stringify(cfg, null, 2) + '\n';
   say(`  write    ${configPath()}:\n${text.replace(/^/gm, '           ')}`);
   say(`  check    ${expand(cfg.vault)}/.obsidian exists${existsSync(join(expand(cfg.vault), '.obsidian')) ? ' (yes)' : ' (NO: open the folder as a vault in Obsidian once)'}`);
-  say(`  run      uv run -q --script ${join(PLUGIN, 'tools', 'build-maps.py')}`);
+  say(`  run      uv run -q --script ${pluginFile('tools', 'build-maps.py')}`);
 }
 function applyVault(argv) {
   const cfg = nextConfig(parseArgs(argv)); const text = JSON.stringify(cfg, null, 2) + '\n';
@@ -173,36 +176,57 @@ function applyVault(argv) {
   else { mkdirSync(dirname(configPath()), { recursive: true }); writeFileSync(configPath(), text); say(`wrote     ${configPath()}`); }
   const v = expand(cfg.vault);
   if (!existsSync(join(v, '.obsidian'))) say(`WARNING   ${v} has no .obsidian/ folder. Open it as a vault in Obsidian once (Open folder as vault), then run \`verify\`.`);
-  const r = spawnSync('uv', ['run', '-q', '--script', join(PLUGIN, 'tools', 'build-maps.py')], { stdio: 'inherit', env: { ...process.env, HOME, PATH: `${BIN}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}` } });
-  if (r.status !== 0) die('build-maps.py failed (see above).');
+  const r = execInherit('uv', ['run', '-q', '--script', pluginFile('tools', 'build-maps.py')], { env: { ...process.env, HOME }, extraPath: [BIN, PREFIX] });
+  if (r !== 0) die('build-maps.py failed (see above).');
 }
 
-// ---------- vault template: survey, scaffold, git ----------
-const TEMPLATE = join(PLUGIN, 'vault-template');
-const TEMPLATES_DIR = '90 System/Templates/';
-const walk = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(join(dir, d.name), base) : [relative(base, join(dir, d.name)).split(sep).join('/')]));
+// ---------- vault template: conventions, scaffold, git, survey ----------
+const TEMPLATE = pluginFile('vault-template');
+const walk = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(join(dir, d.name), base) : [relative(base, join(dir, d.name)).split(/[\\/]/).join('/')]));
 const templateFiles = () => (existsSync(TEMPLATE) ? walk(TEMPLATE).sort() : []);
 const vaultArg = (o) => { const v = o.vault ?? readConfig()?.vault; if (!v) die('needs --vault <path> (none in the config either).'); return resolve(expand(v)); };
 const today = () => new Date().toISOString().slice(0, 10);
+const fwd = (x) => x.split(/[\\/]/).join('/');
+const at = (vault, rel) => join(vault, ...rel.split('/'));
+
+// A template file belongs to one or more roles; its place in a vault comes from the vault's conventions (role -> path).
+const FILE_ROLES = { '00 Home/Home.md': 'home', '90 System/Lessons.md': 'lessons', '90 System/Goals and Intended Use.md': 'goals', '90 System/Notes From Claude.md': 'claude-notes', '90 System/Vault Current State.md': 'current-state' };
+const DIR_ROLES = [['90 System/Templates', 'templates'], ['10 Projects', 'projects'], ['20 Knowledge', 'knowledge'], ['30 Ideas', 'ideas'], ['99 Archive', 'archive']];
+const ONLY_ROLES = [...Object.values(FILE_ROLES), ...DIR_ROLES.map((d) => d[1]), 'maps', 'router', 'gitignore'];
+const dirRole = (src) => DIR_ROLES.find(([p]) => src.startsWith(`${p}/`));
+function rolesOf(src) {
+  if (FILE_ROLES[src]) return [FILE_ROLES[src]];
+  if (src === 'CLAUDE.md') return ['router'];
+  if (src === '.gitignore' || src === '.gitattributes') return ['gitignore'];
+  const d = dirRole(src);
+  return [...(d ? [d[1]] : []), ...(basename(src) === '_Map.md' ? ['maps'] : [])];
+}
+/** Where a template file goes in this vault, following its conventions. */
+function targetOf(src, conv) {
+  if (FILE_ROLES[src]) return conv[FILE_ROLES[src]];
+  const d = dirRole(src);
+  let out = d ? `${conv[d[1]]}/${src.slice(d[0].length + 1)}` : src;
+  if (basename(src) === '_Map.md') out = `${out.slice(0, out.length - '_Map.md'.length)}${conv.maps}`;
+  return out;
+}
 /** Templates keep Obsidian's own {{date}}/{{title}}; everything else gets the vault name and today's date. */
-function fill(rel, text, vault) {
-  if (rel.startsWith(TEMPLATES_DIR) && basename(rel) !== '_Map.md') return text;
+function fill(src, text, vault) {
+  if (src.startsWith('90 System/Templates/') && basename(src) !== '_Map.md') return text;
   return text.replaceAll('{{vault name}}', basename(vault)).replaceAll('{{date}}', today());
 }
-const missingTemplates = (vault) => templateFiles().filter((f) => !existsSync(join(vault, f)));
 
 const TEMPLATES_JSON = '.obsidian/templates.json';
-const TEMPLATES_JSON_TEXT = '{"folder": "90 System/Templates"}\n';
 const CREATED = '.vault-kit/created.json';
+const CONVENTIONS = '.vault-kit/conventions.json';
 const hashText = (t) => createHash('sha256').update(t).digest('hex');
-const practiceVersions = () => Object.fromEntries([...readFileSync(join(PLUGIN, 'practices.md'), 'utf8').matchAll(/^## \d+\. (\S+)\n- \*\*Version:\*\* (\d+)/gm)].map((m) => [m[1], Number(m[2])]));
+const practiceVersions = () => Object.fromEntries([...readFileSync(pluginFile('practices.md'), 'utf8').matchAll(/^## \d+\. (\S+)\n- \*\*Version:\*\* (\d+)/gm)].map((m) => [m[1], Number(m[2])]));
 const readCreated = (vault) => { try { return JSON.parse(readFileSync(join(vault, CREATED), 'utf8')); } catch { return { version: 1, practices: {}, files: {}, timers: [] }; } };
 function recordCreated(vault, mutate) {
   const c = readCreated(vault); mutate(c);
   mkdirSync(join(vault, '.vault-kit'), { recursive: true });
   writeFileSync(join(vault, CREATED), JSON.stringify(c, null, 2) + '\n');
 }
-const gitIn = (vault, ...a) => spawnSync('git', a, { cwd: vault, encoding: 'utf8' });
+const gitIn = (vault, ...a) => { const r = run('git', a, { cwd: vault }); return { status: r.status, stdout: r.out, stderr: r.out }; };
 /** Before writing into an existing vault: it must be a clean git repo (a restore point is committed) or empty/new. */
 function checkpoint(vault, step) {
   if (!existsSync(vault) || readdirSync(vault).length === 0) return;
@@ -212,122 +236,202 @@ function checkpoint(vault, step) {
   if (r.status !== 0) die(`could not make the checkpoint commit (is git user.name / user.email set?): ${r.stderr || r.stdout}`);
   say(`checkpoint: ${gitIn(vault, 'rev-parse', '--short', 'HEAD').stdout.trim()} (vault-kit checkpoint before ${step})`);
 }
-const scaffoldTargets = (vault) => [...missingTemplates(vault), ...(existsSync(join(vault, TEMPLATES_JSON)) ? [] : [TEMPLATES_JSON])];
+
+/** The files a scaffold would add: template files that are missing at their convention path, limited to `only` roles when given. */
+function scaffoldItems(vault, only) {
+  const conv = readConventions(vault);
+  const bad = (only ?? []).filter((r) => !ONLY_ROLES.includes(r));
+  if (bad.length) die(`unknown role(s) for --only: ${bad.join(', ')}. Roles: ${ONLY_ROLES.join(', ')}.`);
+  const wants = (roles) => !only || roles.some((r) => only.includes(r));
+  const items = templateFiles().filter((src) => wants(rolesOf(src))).map((src) => ({ src, target: targetOf(src, conv) })).filter((i) => !existsSync(at(vault, i.target)));
+  if (wants(['templates']) && !existsSync(join(vault, '.obsidian', 'templates.json'))) items.push({ src: null, target: TEMPLATES_JSON, text: `${JSON.stringify({ folder: conv.templates })}\n` });
+  return items;
+}
+const nonEmpty = (vault) => existsSync(vault) && readdirSync(vault).length > 0;
+const onlyArg = (o) => (o.only ? o.only.split(',').map((x) => x.trim()).filter(Boolean) : undefined);
 
 function planScaffold(o) {
   say('STEP scaffold');
-  const vault = vaultArg(o); const miss = scaffoldTargets(vault);
+  const vault = vaultArg(o); const only = onlyArg(o); const items = scaffoldItems(vault, only);
   say(`  vault    ${vault}${existsSync(vault) ? '' : ' (will be created)'}`);
-  if (miss.length && existsSync(vault) && readdirSync(vault).length) say(existsSync(join(vault, '.git')) ? '  checkpoint  the vault must be clean; an empty "vault-kit checkpoint before scaffold" commit is made first' : '  STOP     the vault is not empty and not a git repository: run apply git first');
-  for (const f of miss) say(`  write    ${f}`);
-  if (miss.length) say(`  record   ${CREATED} (every file written, with sha256, and the practices version set)`);
-  say(miss.length ? `  ${miss.length} file(s) to write; existing files are never overwritten, moved or renamed.` : '  nothing to write: every template file already exists.');
+  if (items.length && nonEmpty(vault) && !only) say('  STOP     the vault is not empty: name what to add with --only <role,...> (roles: ' + ONLY_ROLES.join(', ') + ')');
+  else if (items.length && nonEmpty(vault)) say(existsSync(join(vault, '.git')) ? '  checkpoint  the vault must be clean; an empty "vault-kit checkpoint before scaffold" commit is made first' : '  STOP     the vault is not a git repository: run apply git first');
+  for (const i of items) say(`  write    ${i.target}`);
+  if (items.length) say(`  record   ${CREATED} (every file written, with sha256, and the practices version set)`);
+  say(items.length ? `  ${items.length} file(s) to write, at the paths in ${CONVENTIONS} (defaults where it has none); existing files are never overwritten, moved or renamed.` : '  nothing to write: every file already exists.');
 }
 function applyScaffold(o) {
-  const vault = vaultArg(o);
-  const miss = scaffoldTargets(vault);
-  if (!miss.length) return say('nothing written: every template file already exists.');
+  const vault = vaultArg(o); const only = onlyArg(o); const items = scaffoldItems(vault, only);
+  if (!items.length) return say('nothing written: every file already exists.');
+  if (nonEmpty(vault) && !only) die(`${vault} is not empty. Scaffolding a whole template into an existing vault is refused: name what to add with --only <role,...> (roles: ${ONLY_ROLES.join(', ')}). Nothing was written.`);
   checkpoint(vault, 'scaffold'); mkdirSync(vault, { recursive: true });
   const made = {};
-  for (const f of miss) {
-    const dest = join(vault, f); mkdirSync(dirname(dest), { recursive: true });
-    const text = f === TEMPLATES_JSON ? TEMPLATES_JSON_TEXT : fill(f, readFileSync(join(TEMPLATE, f), 'utf8'), vault);
-    writeFileSync(dest, text, { flag: 'wx' }); made[f] = hashText(text);
-    say(`wrote     ${f}`);
+  for (const i of items) {
+    const dest = at(vault, i.target); mkdirSync(dirname(dest), { recursive: true });
+    const text = i.src ? fill(i.src, readFileSync(join(TEMPLATE, ...i.src.split('/')), 'utf8'), vault) : i.text;
+    writeFileSync(dest, text, { flag: 'wx' }); made[i.target] = hashText(text);
+    say(`wrote     ${i.target}`);
   }
   recordCreated(vault, (c) => { Object.assign(c.files, made); c.practices = { ...c.practices, ...practiceVersions() }; });
   say(`recorded  ${CREATED}`);
-  say(`Next: open the folder as a vault in Obsidian once. The templates folder is already set (${TEMPLATES_JSON}); if the Templates core plugin does not show it, set Settings > Core plugins > Templates > folder \`90 System/Templates\`. \`{{private files}}\` in CLAUDE.md is filled by the interview.`);
+  say(`Next: open the folder as a vault in Obsidian once. The templates folder is already set (${TEMPLATES_JSON}) if it was missing. \`{{private files}}\` in CLAUDE.md is filled by the interview.`);
+}
+
+function applyConventions(o) {
+  const vault = vaultArg(o); if (!existsSync(vault)) die(`${vault} does not exist.`);
+  let cur = {}; try { cur = JSON.parse(readFileSync(join(vault, CONVENTIONS), 'utf8')); } catch { /* none yet */ }
+  const next = { ...cur };
+  for (const kv of o.sets ?? []) {
+    const i = kv.indexOf('='); const role = kv.slice(0, i);
+    if (i < 1 || !(role in DEFAULT_CONV)) die(`--set needs <role>=<path> with a role from: ${Object.keys(DEFAULT_CONV).join(', ')}`);
+    next[role] = fwd(kv.slice(i + 1));
+  }
+  const text = JSON.stringify(next, null, 2) + '\n';
+  if (existsSync(join(vault, CONVENTIONS)) && readFileSync(join(vault, CONVENTIONS), 'utf8') === text) return say(`unchanged ${CONVENTIONS}`);
+  mkdirSync(join(vault, '.vault-kit'), { recursive: true }); writeFileSync(join(vault, CONVENTIONS), text);
+  say(`wrote     ${CONVENTIONS}\n${text}Every step now reads these paths; roles not listed keep the vault-kit names.`);
+}
+
+// ---- synced vaults ----
+const SYNC_DIRS = /^(OneDrive.*|Dropbox.*|Google ?Drive.*|My Drive|iCloud.*|Mobile Documents|com~apple~CloudDocs)$/i;
+const pluginNames = (j) => (Array.isArray(j) ? j : j && typeof j === 'object' ? Object.keys(j).filter((k) => j[k]) : []);
+const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+function syncReason(vault) {
+  const parts = vault.split(/[\\/]/); const hit = parts.find((p) => SYNC_DIRS.test(p));
+  if (hit) return `the path passes through a synced folder (${hit})`;
+  for (let d = vault, prev = ''; d && d !== prev; prev = d, d = dirname(d)) if (existsSync(join(d, '.stfolder'))) return `Syncthing marks ${d} (.stfolder)`;
+  if (pluginNames(readJson(join(vault, '.obsidian', 'core-plugins.json'))).includes('sync')) return 'Obsidian Sync is turned on for this vault';
+  return null;
 }
 
 function planGit(o) {
   say('STEP git');
   const vault = vaultArg(o);
   if (existsSync(join(vault, '.git'))) return say(`  skip     ${vault} is already a git repository`);
+  const why = syncReason(vault);
+  if (why) say(`  WARNING  ${why}. A .git folder inside a synced vault can break (conflicted or corrupted objects). apply git refuses unless you pass --synced-ok.`);
   say(`  run      git init -b main in ${vault} (no remote, never pushes)`);
   if (!existsSync(join(vault, '.gitignore'))) say('  write    .gitignore (Obsidian workspace files, .trash, .DS_Store)');
-  say('  commit   only with --commit (after approval): one commit, `git add --` of the template files by explicit path');
+  say('  commit   only with --commit (after approval): one commit, `git add --` of the files vault-kit created, by explicit path');
 }
 function applyGit(o) {
   const vault = vaultArg(o);
   if (!existsSync(vault)) die(`${vault} does not exist; run apply scaffold first.`);
   if (existsSync(join(vault, '.git'))) return say(`already a git repository: ${vault} (nothing changed)`);
-  const git = (...a) => spawnSync('git', a, { cwd: vault, encoding: 'utf8' });
+  const why = syncReason(vault);
+  if (why && !o.syncedOk) die(`${vault}: ${why}. A .git folder inside a synced vault can break. Nothing was changed. Move the vault out of the synced folder, or pass --synced-ok if you accept that.`);
+  const git = (...a) => gitIn(vault, ...a);
   let r = git('init', '-b', 'main'); if (r.status !== 0) die(r.stderr);
   say(`git init: ${vault}`);
   if (!existsSync(join(vault, '.gitignore'))) { copyFileSync(join(TEMPLATE, '.gitignore'), join(vault, '.gitignore')); say('wrote     .gitignore'); }
   if (!o.commit) return say('no commit made (pass --commit once the owner approves). No remote added; nothing pushed.');
-  const paths = [...new Set([...templateFiles(), ...Object.keys(readCreated(vault).files), CREATED])].filter((f) => existsSync(join(vault, f)));
+  const paths = [...new Set([...Object.keys(readCreated(vault).files), CREATED, '.gitignore', '.gitattributes'])].filter((f) => existsSync(at(vault, f)));
   r = git('add', '--', ...paths); if (r.status !== 0) die(r.stderr);
   r = git('commit', '-m', 'Vault scaffold from vault-kit'); if (r.status !== 0) die(`commit failed (is git user.name / user.email set?): ${r.stderr || r.stdout}`);
   say(`committed ${paths.length} file(s) by explicit path. No remote added; nothing pushed.`);
 }
 
-function survey(o) {
-  const vault = vaultArg(o); const exists = existsSync(vault) && statSync(vault).isDirectory();
-  const report = { vault, exists, obsidian: false, git: false, notes: 0, topFolders: [], practices: [], missingTemplates: [] };
-  if (!exists) { report.missingTemplates = templateFiles(); return report; }
-  const SKIP = new Set(['.obsidian', '.git', '.trash', 'node_modules']);
-  const all = []; const stack = [''];
+// ---- survey ----
+const SKIP_DIRS = new Set(['.obsidian', '.git', '.trash', 'node_modules', '.vault-kit']);
+function inventory(vault) {
+  const md = []; const other = []; const dirs = []; const stack = [''];
   while (stack.length) {
     const rel = stack.pop();
-    for (const d of readdirSync(join(vault, rel), { withFileTypes: true })) {
+    for (const d of readdirSync(at(vault, rel), { withFileTypes: true })) {
       const r = rel ? `${rel}/${d.name}` : d.name;
-      if (d.isDirectory()) { if (!SKIP.has(d.name) && !d.name.startsWith('.')) stack.push(r); } else if (d.isFile() && d.name.endsWith('.md')) all.push(r);
+      if (d.isDirectory()) { if (!SKIP_DIRS.has(d.name) && !d.name.startsWith('.')) { dirs.push(r); stack.push(r); } } else if (d.isFile()) (d.name.endsWith('.md') ? md : other).push(r);
     }
   }
-  const dirs = new Set(all.flatMap((f) => f.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))));
-  const text = (f) => { try { return readFileSync(join(vault, f), 'utf8'); } catch { return ''; } };
+  return { md: md.sort(), other: other.sort(), dirs: dirs.sort() };
+}
+
+function survey(o) {
+  const vault = vaultArg(o); const exists = existsSync(vault) && statSync(vault).isDirectory();
+  const ids = [...readFileSync(pluginFile('practices.md'), 'utf8').matchAll(/^## \d+\. (\S+)/gm)].map((m) => m[1]);
+  const report = { vault, exists, obsidian: false, git: false, notes: 0, topFolders: [], practices: [], missingTemplates: [], synced: null, obsidianSettings: {}, suggestedConventions: {} };
+  if (!exists) { report.practices = ids.map((id) => ({ id, status: 'missing', detected: false })); report.missingTemplates = templateFiles(); return report; }
+  const { md, other, dirs } = inventory(vault);
+  const conv = readConventions(vault); const hasConv = existsSync(join(vault, CONVENTIONS));
+  const text = (f) => { try { return readFileSync(at(vault, f), 'utf8'); } catch { return ''; } };
   const base = (f) => basename(f, '.md');
-  const named = (re) => all.find((f) => re.test(base(f)));
-  const router = ['CLAUDE.md', 'AGENTS.md'].find((f) => existsSync(join(vault, f)));
-  const rt = router ? text(router) : '';
+  const named = (re) => md.find((f) => re.test(base(f)));
+  const router = ['CLAUDE.md', 'AGENTS.md'].find((f) => existsSync(join(vault, f))); const rt = router ? text(router) : '';
   const says = (re) => (re.test(rt) ? router : undefined);
-  const skillDirs = [join(vault, '.claude', 'skills'), join(HOME, '.claude', 'skills')];
-  const skill = (n) => skillDirs.map((d) => join(d, n)).find((p) => existsSync(p));
-  const maps = all.filter((f) => /^(_map|_index|index|moc|map of content)$/i.test(base(f)));
-  const typed = all.slice(0, 300).filter((f) => /^---\n(?:.*\n)*?type:\s*\S/.test(text(f).slice(0, 1500)));
-  const detect = {
-    'router-claude-md': () => router,
-    'approval-tiers': () => says(/approval|tier/i),
-    'archive-not-delete': () => [...dirs].find((d) => /archive/i.test(basename(d))) ?? says(/archive/i),
-    'folder-maps': () => (maps.length >= 2 ? maps.slice(0, 2).join(', ') : undefined),
-    'home-note': () => all.find((f) => /^(home|start here)$/i.test(base(f))),
-    'goals-document': () => named(/goals/i),
-    'lessons-log': () => named(/lessons/i),
-    'claude-notes': () => named(/notes from claude|claude notes/i),
-    'current-state-note': () => named(/current state/i),
-    'note-types-frontmatter': () => (typed.length >= 3 ? typed.slice(0, 3).join(', ') : undefined),
-    'link-first-mention': () => says(/wikilink|first mention/i),
-    'volatile-facts-generated': () => says(/generated/i) ?? named(/current state/i),
-    'large-note-rule': () => says(/large notes|first 40 lines|too big to read/i),
-    'decision-log': () => named(/^decisions$/i),
-    'progress-start-here': () => all.find((f) => /^progress$/i.test(base(f)) && /start here/i.test(text(f))),
-    'vault-in-git': () => (existsSync(join(vault, '.git')) ? '.git' : undefined),
-    'diff-before-apply': () => skill('vault-change') ?? says(/diff/i),
-    'session-handover': () => skill('session-handover') ?? says(/handover/i),
-    'subagents-draft-outside': () => says(/subagent/i),
-    'repo-maps': () => (Object.keys(readConfig()?.maps ?? {}).length ? configPath() : undefined),
+  const sample = md.slice(0, 400); const bodies = sample.map((f) => [f, text(f).slice(0, 6000)]);
+  const skill = (n) => [join(vault, '.claude', 'skills'), join(HOME, '.claude', 'skills')].map((d) => join(d, n)).find((p) => existsSync(p));
+  const core = pluginNames(readJson(join(vault, '.obsidian', 'core-plugins.json'))); const community = pluginNames(readJson(join(vault, '.obsidian', 'community-plugins.json')));
+  const tj = readJson(join(vault, '.obsidian', 'templates.json'))?.folder;
+  const templater = readJson(join(vault, '.obsidian', 'plugins', 'templater-obsidian', 'data.json'))?.templates_folder;
+  const hasDataview = bodies.filter(([, b]) => /```dataview/i.test(b)); const bases = other.filter((f) => f.endsWith('.base'));
+  const roleFile = (role) => (existsSync(at(vault, conv[role])) ? conv[role] : undefined);
+  const hit = (evidence, equivalent) => (evidence ? { status: equivalent ? 'equivalent' : 'present', evidence, ...(equivalent ? { equivalent } : {}) } : null);
+  const rootNotes = md.filter((f) => !f.includes('/'));
+  const links = (f) => (text(f).match(/\[\[[^\]]+\]\]/g) ?? []).length;
+  const hubs = rootNotes.map((f) => [f, links(f)]).filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]);
+  const archiveDir = dirs.find((d) => d === conv.archive) ?? null;
+  const archiveAlt = dirs.find((d) => /(^|[\s_-])archive$/i.test(basename(d)));
+  const dirNamed = (re) => dirs.find((d) => re.test(basename(d)));
+  const mapName = conv.maps.replace(/\.md$/i, '');
+  const maps = md.filter((f) => base(f) === mapName);
+  const moc = md.filter((f) => /(^|[\s_-])moc$|map of content/i.test(base(f)));
+  const folderNotes = md.filter((f) => f.includes('/') && base(f) === basename(dirname(f)));
+  const idxSub = md.filter((f) => f.includes('/') && /^_?index$/i.test(base(f)));
+  const typed = (re) => bodies.filter(([, b]) => new RegExp(`^---\\n(?:.*\\n)*?${re}\\s*:\\s*\\S`).test(b)).map(([f]) => f);
+  const D = {
+    'router-claude-md': () => hit(existsSync(join(vault, 'CLAUDE.md')) && 'CLAUDE.md') ?? hit(router, 'AGENTS.md'),
+    'approval-tiers': () => hit(/tier/i.test(rt) && router) ?? hit(/approval|permission|ask (me )?before|confirm before/i.test(rt) && router, 'approval rules in the router'),
+    'archive-not-delete': () => hit(archiveDir) ?? hit(archiveAlt, `archive folder "${archiveAlt ? basename(archiveAlt) : ''}"`) ?? hit(/archive/i.test(rt) && router, 'archive rule in the router'),
+    'folder-maps': () => hit(maps.length >= 2 && maps.slice(0, 2).join(', ')) ?? hit(moc.length >= 1 && moc.slice(0, 2).join(', '), 'MOC notes') ?? hit(folderNotes.length >= 2 && folderNotes.slice(0, 2).join(', '), 'folder notes')
+      ?? hit(idxSub.length >= 2 && idxSub.slice(0, 2).join(', '), 'index notes per folder') ?? hit(bases.length >= 1 && bases[0], 'Bases index') ?? hit(hasDataview.length >= 1 && hasDataview[0][0], 'Dataview index'),
+    'note-templates': () => hit(dirs.includes(conv.templates) && conv.templates) ?? hit(tj && dirs.includes(fwd(tj)) && fwd(tj), 'folder set in .obsidian/templates.json')
+      ?? hit(templater && dirs.includes(fwd(templater)) && fwd(templater), 'Templater folder setting') ?? hit(dirNamed(/^_?templates?$/i), 'folder named Templates'),
+    'home-note': () => hit(roleFile('home')) ?? hit(rootNotes.find((f) => /^(index|home|readme|dashboard|start here)$/i.test(base(f))), 'root note') ?? hit(hubs[0]?.[0], 'root note with the most links'),
+    'goals-document': () => hit(roleFile('goals')) ?? hit(named(/goals?|mission|about.?me|north.?star/i), 'goals/mission note'),
+    'lessons-log': () => hit(roleFile('lessons')) ?? hit(named(/lessons|learnings?|mistakes|retro/i), 'learnings/retro note'),
+    'claude-notes': () => hit(roleFile('claude-notes')) ?? hit(named(/notes from claude|claude notes|claude memory|ai notes/i), 'notes kept for Claude'),
+    'current-state-note': () => hit(roleFile('current-state')) ?? hit(named(/current state|vault stats|status dashboard/i), 'status note'),
+    'note-types-frontmatter': () => hit(typed('type').length >= 3 && typed('type').slice(0, 3).join(', ')) ?? hit(typed('(?:category|kind|class|note-type|noteType)').length >= 3 && typed('(?:category|kind|class|note-type|noteType)').slice(0, 3).join(', '), 'category/kind frontmatter'),
+    'link-first-mention': () => hit(says(/wikilink|first mention/i)) ?? hit(bodies.reduce((n, [, b]) => n + (b.match(/\[\[[^\]]+\]\]/g) ?? []).length, 0) >= 20 && md[0], 'wikilinks used throughout'),
+    'volatile-facts-generated': () => hit(says(/generated/i)) ?? hit(roleFile('current-state')) ?? hit(hasDataview[0]?.[0] ?? bases[0], 'Dataview/Bases views'),
+    'large-note-rule': () => hit(says(/large notes|first 40 lines|too big to read/i)),
+    'decision-log': () => hit(named(/^decisions$/i)) ?? hit(dirNamed(/^(adrs?|decisions)$/i), 'decision folder') ?? hit(named(/^adr[-_ ]?\d/i), 'ADR notes')
+      ?? hit(bodies.find(([, b]) => /^#+\s*decisions?\b/im.test(b))?.[0], 'decisions section'),
+    'progress-start-here': () => hit(md.find((f) => /^progress$/i.test(base(f)) && /start here/i.test(text(f)))) ?? hit(bodies.find(([f, b]) => /project/i.test(dirname(f)) && /^#+\s*(start here|status|next steps?)\b/im.test(b))?.[0], 'status heading in project notes'),
+    'vault-in-git': () => hit(existsSync(join(vault, '.git')) && '.git'),
+    'diff-before-apply': () => hit(skill('vault-change')) ?? hit(says(/\bdiff\b/i), 'diff step in the router'),
+    'session-handover': () => hit(skill('session-handover')) ?? hit(says(/handover|wrap up|end of (the )?session/i), 'handover step in the router') ?? hit(named(/handover/i), 'handover note'),
+    'subagents-draft-outside': () => hit(says(/subagent/i)),
+    'repo-maps': () => hit(Object.keys(readConfig()?.maps ?? {}).length > 0 && configPath()),
   };
-  const ids = [...readFileSync(join(PLUGIN, 'practices.md'), 'utf8').matchAll(/^## \d+\. (\S+)/gm)].map((m) => m[1]);
-  report.obsidian = existsSync(join(vault, '.obsidian'));
-  report.git = existsSync(join(vault, '.git'));
-  report.notes = all.length;
-  report.topFolders = readdirSync(vault, { withFileTypes: true }).filter((d) => d.isDirectory() && !SKIP.has(d.name) && !d.name.startsWith('.')).map((d) => d.name).sort();
-  report.practices = ids.map((id) => { const ev = detect[id]?.(); return { id, detected: !!ev, ...(ev ? { evidence: ev } : {}) }; });
-  report.missingTemplates = missingTemplates(vault);
+  report.obsidian = existsSync(join(vault, '.obsidian')); report.git = existsSync(join(vault, '.git')); report.notes = md.length;
+  report.topFolders = readdirSync(vault, { withFileTypes: true }).filter((d) => d.isDirectory() && !SKIP_DIRS.has(d.name) && !d.name.startsWith('.')).map((d) => d.name).sort();
+  report.practices = ids.map((id) => { const r = D[id]?.() ?? { status: 'missing' }; return { id, ...r, detected: r.status !== 'missing' }; });
+  report.missingTemplates = missingForRoles(vault);
+  report.synced = syncReason(vault);
+  report.obsidianSettings = { templatesFolder: tj ?? null, templaterFolder: templater ?? null, corePlugins: core, communityPlugins: community, dataview: community.includes('dataview'), bases: core.includes('bases') };
+  report.conventionsFile = hasConv;
+  const sc = {}; const set = (role, v) => { if (v && !hasConv) sc[role] = v; };
+  const ev = (id) => report.practices.find((p) => p.id === id);
+  if (ev('archive-not-delete').equivalent) set('archive', archiveAlt);
+  if (ev('note-templates').equivalent) set('templates', tj ? fwd(tj) : templater ? fwd(templater) : dirNamed(/^_?templates?$/i));
+  for (const [id, role] of [['home-note', 'home'], ['goals-document', 'goals'], ['lessons-log', 'lessons'], ['claude-notes', 'claude-notes'], ['current-state-note', 'current-state']]) if (ev(id).equivalent) set(role, ev(id).evidence);
+  set('projects', !existsSync(at(vault, conv.projects)) && dirNamed(/projects?$/i)); set('knowledge', !existsSync(at(vault, conv.knowledge)) && dirNamed(/knowledge|resources?|zettel|notes$/i)); set('ideas', !existsSync(at(vault, conv.ideas)) && dirNamed(/ideas?|inbox/i));
+  report.suggestedConventions = sc;
   const rec = readCreated(vault).practices ?? {}; const cur = practiceVersions();
   report.practicesVersion = { recorded: rec, current: cur };
   report.newOrUpdated = Object.keys(cur).filter((id) => !(id in rec) || cur[id] > rec[id]);
   return report;
 }
+/** Template files absent from this vault at their convention paths (info only; scaffold decides what it writes). */
+const missingForRoles = (vault) => scaffoldItems(vault, undefined).map((i) => i.target);
 
 // ---------- guard (real enforcement in the vault's own project settings) ----------
 const HOOK_MARK = 'vault-guard.py';
 const ALLOW = ['Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(ls:*)', 'Bash(grep:*)', 'Bash(find:*)'];
 const denyRules = (privs, vault) => (privs ?? []).flatMap((p) => {
-  const abs = resolve(vault, expand(p)); const inVault = abs.startsWith(vault + sep);
-  const base = inVault ? `./${relative(vault, abs).split(sep).join('/')}` : (abs.startsWith(HOME) ? `~${abs.slice(HOME.length)}` : `/${abs}`);
+  const abs = resolve(vault, expand(p)); const fwd = (x) => x.split(/[\\/]/).join('/');
+  const rel = relative(vault, abs); const inVault = rel !== '' && !rel.startsWith('..') && !/^([A-Za-z]:|[\\/])/.test(rel);
+  const base = inVault ? `./${fwd(rel)}` : (abs.startsWith(HOME) ? `~${fwd(abs.slice(HOME.length))}` : `/${fwd(abs)}`);
   return ['Read', 'Edit', 'Write'].flatMap((t) => [`${t}(${base})`, `${t}(${base}/**)`]);
 });
 function guardSettings(o, vault) {
@@ -341,7 +445,7 @@ function guardSettings(o, vault) {
   if (deny.length) addAll('deny', deny);
   addAll('allow', ALLOW);
   if (o.hook) {
-    const cmd = `python3 -I "${join(PLUGIN, 'tools', 'vault-guard.py')}" "${vault}"`;
+    const cmd = `uv run -q --script "${join(PLUGIN, 'tools', 'vault-guard.py')}" "${vault}"`;
     next.hooks ??= {}; next.hooks.PreToolUse ??= [];
     if (!next.hooks.PreToolUse.some((g) => (g.hooks ?? []).some((h) => (h.command ?? '').includes(HOOK_MARK)))) next.hooks.PreToolUse.push({ matcher: 'Bash', hooks: [{ type: 'command', command: cmd }] });
   }
@@ -371,17 +475,17 @@ function applyGuard(o) {
 function applyUndo(o) {
   const vault = vaultArg(o); const c = readCreated(vault);
   if (!Object.keys(c.files).length && !c.timers?.length) return say('nothing recorded as created by vault-kit; nothing to undo.');
-  const dest = join(vault, '99 Archive', `vault-kit-undo-${today()}`);
+  const archive = readConventions(vault).archive; const dest = at(vault, `${archive}/vault-kit-undo-${today()}`);
   const moved = []; const kept = [];
   for (const [f, hash] of Object.entries(c.files)) {
-    const src = join(vault, f);
+    const src = at(vault, f);
     if (!existsSync(src)) { delete c.files[f]; continue; }
     if (hashText(readFileSync(src)) !== hash) { kept.push(f); continue; }
-    const to = join(dest, f); mkdirSync(dirname(to), { recursive: true }); renameSync(src, to); moved.push(f); delete c.files[f];
+    const to = join(dest, ...f.split('/')); mkdirSync(dirname(to), { recursive: true }); renameSync(src, to); moved.push(f); delete c.files[f];
   }
   if ((c.timers ?? []).length) { applySchedule({ every: 'off', noEnable: o.noEnable }); c.timers = []; }
   mkdirSync(join(vault, '.vault-kit'), { recursive: true }); writeFileSync(join(vault, CREATED), JSON.stringify(c, null, 2) + '\n');
-  for (const f of moved) say(`moved     ${f} -> 99 Archive/vault-kit-undo-${today()}/${f}`);
+  for (const f of moved) say(`moved     ${f} -> ${archive}/vault-kit-undo-${today()}/${f}`);
   for (const f of kept) say(`kept      ${f} (edited since vault-kit created it)`);
   say(`${moved.length} moved, ${kept.length} kept. Nothing was deleted.`);
 }
@@ -412,60 +516,64 @@ function repoPointer(o, write) {
 // ---------- schedule (map rebuilds on a timer) ----------
 const MARK = 'vault-kit managed: remove with `setup.mjs apply schedule --every off`';
 const UNIT = join(HOME, '.config', 'systemd', 'user');
-const PLIST = join(HOME, 'Library', 'LaunchAgents', 'com.vault-kit.maps.plist');
+const TASK = 'vault-kit-maps';
 const BUILD = join(PLUGIN, 'tools', 'build-maps.py');
+const win = () => process.platform === 'win32';
 function scheduleFiles(every) {
+  if (win()) return [];
   const cal = every === 'daily' ? 'daily' : 'weekly';
-  if (process.platform === 'linux') {
-    return [
-      [join(UNIT, 'vault-kit-maps.service'), `# ${MARK}\n[Unit]\nDescription=Rebuild vault-kit repo maps\n\n[Service]\nType=oneshot\nEnvironment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin\nExecStart=/usr/bin/env uv run -q --script ${BUILD}\n`],
-      [join(UNIT, 'vault-kit-maps.timer'), `# ${MARK}\n[Unit]\nDescription=Rebuild vault-kit repo maps (${cal})\n\n[Timer]\nOnCalendar=${cal}\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n`],
-    ];
-  }
-  if (process.platform === 'darwin') {
-    const when = every === 'daily' ? '<dict><key>Hour</key><integer>9</integer></dict>' : '<dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>9</integer></dict>';
-    return [[PLIST, `<?xml version="1.0" encoding="UTF-8"?>\n<!-- ${MARK} (untested) -->\n<plist version="1.0"><dict>\n<key>Label</key><string>com.vault-kit.maps</string>\n<key>ProgramArguments</key><array><string>/usr/bin/env</string><string>uv</string><string>run</string><string>-q</string><string>--script</string><string>${BUILD}</string></array>\n<key>EnvironmentVariables</key><dict><key>PATH</key><string>${BIN}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>\n<key>StartCalendarInterval</key>${when}\n</dict></plist>\n`]];
-  }
-  return [];
+  return [
+    [join(UNIT, 'vault-kit-maps.service'), `# ${MARK}\n[Unit]\nDescription=Rebuild vault-kit repo maps\n\n[Service]\nType=oneshot\nEnvironment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin\nExecStart=/usr/bin/env uv run -q --script ${BUILD}\n`],
+    [join(UNIT, 'vault-kit-maps.timer'), `# ${MARK}\n[Unit]\nDescription=Rebuild vault-kit repo maps (${cal})\n\n[Timer]\nOnCalendar=${cal}\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n`],
+  ];
 }
-const schtasks = (every) => ['schtasks', '/Create', '/TN', 'vault-kit-maps', '/SC', every === 'daily' ? 'DAILY' : 'WEEKLY', '/ST', '09:00', '/TR', `uv run -q --script "${BUILD}"`, '/F'];
+/** schtasks argument arrays (no shell). /TR is one argument: the uv path and the script path are each quoted so spaces survive. */
+function schtasksCreate(every, uvPath = 'uv') {
+  const tr = `"${uvPath}" run -q --script "${BUILD}"`;
+  return ['schtasks', '/Create', '/TN', TASK, '/SC', every === 'daily' ? 'DAILY' : 'WEEKLY', ...(every === 'daily' ? [] : ['/D', 'MON']), '/ST', '09:00', '/TR', tr, '/F'];
+}
+const schtasksDelete = () => ['schtasks', '/Delete', '/TN', TASK, '/F'];
+const uvPath = () => findProgram('uv', { pathVar: [BIN, PREFIX, process.env.PATH ?? ''].join(win() ? ';' : ':') }) ?? 'uv';
+const showArgv = (a) => a.map((x) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x)).join(' ');
 function planSchedule(o) {
   const every = o.every ?? 'weekly'; say('STEP schedule');
   if (!['weekly', 'daily', 'off'].includes(every)) die('--every must be weekly, daily or off.');
-  if (process.platform === 'win32') {
-    say(every === 'off' ? '  run      schtasks /Delete /TN vault-kit-maps /F  (untested)' : `  run      ${schtasks(every).join(' ')}  (untested)`);
+  if (win()) {
+    say(`  run      ${showArgv(every === 'off' ? schtasksDelete() : schtasksCreate(every, uvPath()))}`);
+    say(`  argv     ${JSON.stringify(every === 'off' ? schtasksDelete() : schtasksCreate(every, uvPath()))}`);
+    say('  note     Windows Task Scheduler is written but untested; the task runs as you, only while you are logged on. `off` deletes only the task named vault-kit-maps.');
   } else if (every === 'off') {
     for (const [f] of scheduleFiles('weekly')) say(`  remove   ${f} (only if it carries the vault-kit marker)`);
   } else {
     for (const [f, text] of scheduleFiles(every)) say(`  write    ${f}:\n${text.replace(/^/gm, '           ')}`);
-    say(process.platform === 'linux' ? '  run      systemctl --user daemon-reload && systemctl --user enable --now vault-kit-maps.timer' : '  run      launchctl load <plist>  (untested)');
+    say('  run      systemctl --user daemon-reload && systemctl --user enable --now vault-kit-maps.timer');
   }
-  say('  note     the unit records this plugin folder; run apply schedule again after a plugin update moves it.');
+  say('  note     the schedule records this plugin folder; run apply schedule again after a plugin update moves it.');
 }
 function applySchedule(o) {
   const every = o.every; if (!['weekly', 'daily', 'off'].includes(every)) die('apply schedule needs --every weekly|daily|off.');
   const ctl = (c) => { if (!o.noEnable) { const r = sh(c); say(`  $ ${c}${r.ok ? '' : `  -> ${r.out.slice(0, 120)}`}`); } };
-  if (process.platform === 'win32') {
-    if (o.noEnable) return say(`would run: ${(every === 'off' ? ['schtasks', '/Delete', '/TN', 'vault-kit-maps', '/F'] : schtasks(every)).join(' ')}`);
-    const a = every === 'off' ? ['/Delete', '/TN', 'vault-kit-maps', '/F'] : schtasks(every).slice(1);
-    return say(spawnSync('schtasks', a, { encoding: 'utf8' }).stdout.trim() + ' (untested)');
+  if (win()) {
+    const a = every === 'off' ? schtasksDelete() : schtasksCreate(every, uvPath());
+    if (o.noEnable) return say(`would run: ${showArgv(a)}`);
+    const r = run(a[0], a.slice(1)); say(`${showArgv(a)}\n${r.out}`); if (!r.ok) die('schtasks failed (see above).');
+  } else {
+    const files = scheduleFiles(every === 'off' ? 'weekly' : every);
+    if (every === 'off') {
+      ctl('systemctl --user disable --now vault-kit-maps.timer');
+      for (const [f] of files) if (existsSync(f)) { if (readFileSync(f, 'utf8').includes('vault-kit managed')) { rmSync(f); say(`removed   ${f}`); } else say(`kept      ${f} (not created by vault-kit)`); }
+      ctl('systemctl --user daemon-reload');
+      return;
+    }
+    for (const [f, text] of files) {
+      if (existsSync(f) && readFileSync(f, 'utf8') === text) { say(`unchanged ${f}`); continue; }
+      if (existsSync(f) && !readFileSync(f, 'utf8').includes('vault-kit managed')) die(`${f} exists and was not made by vault-kit; refusing to overwrite.`);
+      mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, text); say(`wrote     ${f}`);
+    }
+    ctl('systemctl --user daemon-reload'); ctl('systemctl --user enable --now vault-kit-maps.timer');
   }
-  const files = scheduleFiles(every === 'off' ? 'weekly' : every);
-  if (every === 'off') {
-    if (process.platform === 'linux') ctl('systemctl --user disable --now vault-kit-maps.timer');
-    else ctl(`launchctl unload "${PLIST}"`);
-    for (const [f] of files) if (existsSync(f)) { if (readFileSync(f, 'utf8').includes('vault-kit managed')) { rmSync(f); say(`removed   ${f}`); } else say(`kept      ${f} (not created by vault-kit)`); }
-    if (process.platform === 'linux') ctl('systemctl --user daemon-reload');
-    return;
-  }
-  for (const [f, text] of files) {
-    if (existsSync(f) && readFileSync(f, 'utf8') === text) { say(`unchanged ${f}`); continue; }
-    if (existsSync(f) && !readFileSync(f, 'utf8').includes('vault-kit managed')) die(`${f} exists and was not made by vault-kit; refusing to overwrite.`);
-    mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, text); say(`wrote     ${f}`);
-  }
-  if (process.platform === 'linux') { ctl('systemctl --user daemon-reload'); ctl('systemctl --user enable --now vault-kit-maps.timer'); } else ctl(`launchctl load "${PLIST}"`);
-  try { const v = vaultArg(o); if (existsSync(join(v, CREATED))) recordCreated(v, (c) => { c.timers = (process.platform === 'linux' ? ['vault-kit-maps.timer'] : ['vault-kit-maps']); }); } catch { /* no vault known: nothing recorded */ }
-  say('Maps will rebuild on that schedule. The unit records this plugin folder; run this again after a plugin update moves it.');
+  try { const v = vaultArg(o); if (existsSync(join(v, CREATED))) recordCreated(v, (c) => { c.timers = win() ? [TASK] : ['vault-kit-maps.timer']; }); } catch { /* no vault known: nothing recorded */ }
+  say('Maps will rebuild on that schedule. The schedule records this plugin folder; run this again after a plugin update moves it.');
 }
 
 // ---------- main ----------
@@ -489,9 +597,9 @@ if (cmd === 'survey') {
   say('\nPlan only: nothing was changed.');
 } else if (cmd === 'plan' && APPLY_ONLY.includes(step)) {
   const o = parseArgs(rest);
-  if (step === 'repo-pointer') repoPointer(o, false); else say('STEP undo\n  moves the files vault-kit created (listed in .vault-kit/created.json) that are unchanged into 99 Archive/vault-kit-undo-<date>/, keeps and lists edited ones, removes the timer, deletes nothing.');
+  if (step === 'repo-pointer') repoPointer(o, false); else if (step === 'conventions') say(`STEP conventions\n  write ${CONVENTIONS} (role -> path) in the vault; every step reads it`); else say('STEP undo\n  moves the files vault-kit created (listed in .vault-kit/created.json) that are unchanged into <archive folder>/vault-kit-undo-<date>/ (the archive folder from conventions.json, default 99 Archive), keeps and lists edited ones, removes the timer, deletes nothing.');
 } else if (cmd === 'apply' && APPLY_ONLY.includes(step)) {
-  if (step === 'undo') applyUndo(parseArgs(rest)); else repoPointer(parseArgs(rest), true);
+  if (step === 'undo') applyUndo(parseArgs(rest)); else if (step === 'conventions') applyConventions(parseArgs(rest)); else repoPointer(parseArgs(rest), true);
 } else if (cmd === 'apply' && STEPS.includes(step)) {
   if (step === 'install') await applyInstall();
   else if (step === 'vault') applyVault(rest);
@@ -499,5 +607,5 @@ if (cmd === 'survey') {
   else if (step === 'git') applyGit(parseArgs(rest));
   else if (step === 'guard') applyGuard(parseArgs(rest));
   else if (step === 'schedule') applySchedule(parseArgs(rest));
-  else process.exit(spawnSync(process.execPath, [join(PLUGIN, 'scripts', 'check.mjs')], { stdio: 'inherit' }).status ?? 1);
-} else die('usage: setup.mjs survey --vault <path> | plan [step] | apply <install|vault|scaffold|git|guard|schedule|undo|repo-pointer|verify> [options]');
+  else process.exit(execInherit(process.execPath, [pluginFile('scripts', 'check.mjs')]));
+} else die('usage: setup.mjs survey --vault <path> | plan [step] | apply <install|vault|scaffold|git|guard|schedule|undo|repo-pointer|conventions|verify> [options]');

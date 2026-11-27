@@ -5,7 +5,7 @@ description: Change vault notes the safe way. Draft in a temp folder, show the d
 
 # Change the vault, safely
 
-Use this for any edit or new note in the vault except the standing files named in the vault's `CLAUDE.md` (lessons log, Claude's notes, current-state note). The vault path is `vault` in the vault-kit config (`~/.config/vault-kit/config.json`).
+Use this for any edit or new note in the vault except the standing files named in the vault's `CLAUDE.md` (lessons log, Claude's notes, current-state note). The vault path is `vault` in the vault-kit config (`~/.config/vault-kit/config.json`). If `<vault>/.vault-kit/conventions.json` exists, use its role-to-path map (home, archive, templates, projects, lessons, ... and the map file name) for every folder named below; the owner's own folders win.
 
 1. **Draft outside the vault.** Make a scratch folder (for example `mktemp -d`). For each file you will change, copy the current vault file there as `<name>.orig`, then write the new text as `<name>.new`. New files have no `.orig`. Never edit the vault file at this stage. Record each target's sha256 (`sha256sum`) now.
 2. **Show one diff.** `diff -u` of every `.orig` against its `.new` (new files against `/dev/null`), all in one message, with the list of target paths. Say what each change is for in a line. Ask for approval of this exact diff. If the owner asks for changes, redraft and show it again.

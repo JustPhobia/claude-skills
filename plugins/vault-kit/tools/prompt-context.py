@@ -1,14 +1,19 @@
+# /// script
+# requires-python = "==3.14.*"
+# dependencies = []
+# ///
 """UserPromptSubmit gate for the context hooks (codegraph prompt-hook, graphrag hook).
 
 Runs them only for prompts that look like a code or vault question, never for agent hand-backs,
 background notices or chat, and caps what each may inject. Reads the hook event JSON on stdin.
 
-    python3 -I prompt-context.py          # the hook
-    python3 -I prompt-context.py test     # self-check of the gate
+    uv run -q --script prompt-context.py          # the hook (reads the event JSON on stdin)
+    uv run -q --script prompt-context.py test     # self-check of the gate
 """
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -51,7 +56,7 @@ def main() -> None:
         if not wanted(prompt, gate):
             continue
         try:
-            out = subprocess.run(cmd, input=raw, capture_output=True, text=True, timeout=15).stdout
+            out = subprocess.run([shutil.which(cmd[0]) or cmd[0], *cmd[1:]], input=raw, capture_output=True, text=True, timeout=15).stdout
         except (OSError, subprocess.TimeoutExpired):
             continue
         if len(out) > cap:

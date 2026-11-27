@@ -25,12 +25,13 @@ Reading any non-private note needs no approval. Nothing is permanently deleted: 
 - Volatile facts (counts, sizes, versions, status) are generated or linked, never typed by hand; live values are in [[Vault Current State]].
 
 ## Where things live
+If `.vault-kit/conventions.json` exists, the paths in it (role to path: home, archive, templates, projects, knowledge, ideas, lessons, goals, claude-notes, current-state, reviews, and the map file name) replace the folder names below. Use the owner's own folders; never create a second archive, templates folder or home note beside them.
 - `00 Home/` - navigation entry point
 - `10 Projects/` - active efforts, each with a project note, progress and decisions notes. A code project's note names its repo (`repo:`) and repo map (`map:`) in frontmatter.
 - `20 Knowledge/` - reusable concepts and how-tos
 - `30 Ideas/` - ideas not yet acted on
 - `90 System/` - vault rules, goals, lessons, templates, reviews (`90 System/Reviews/`, created with the first review)
-- `99 Archive/` - retired material
+- `99 Archive/` - retired material (the archive role)
 Each folder has a `_Map.md`; update it with every note you add. For a code project, read its vault note's "Start here" block before the code.
 
 ## Note types

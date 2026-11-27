@@ -1,72 +1,226 @@
 # claude-skills
 
-A Claude Code plugin marketplace with one plugin, **vault-kit**. One call of the `setup-vault` skill takes you from nothing, or from your own existing vault, to a working Claude Code and Obsidian second brain: the vault practices below, plus the context tooling that makes Claude Code work well on a vault and on the code repos next to it:
+A [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) plugin marketplace with one plugin, **vault-kit**.
 
-- **rtk** (rtk-oss 1.2.1): compresses Bash output before it reaches the model.
-- **codegraph** and **context-mode**: a code index and a tool that keeps large output out of the conversation, both provided as plugin MCP servers.
-- **graphify** and **graphrag**: build a graph of a repo plus its notes, then answer "where does X happen" by meaning, locally, with the BAAI/bge-small-en-v1.5 ONNX model.
-- Three hooks and the two MCP servers ship inside the plugin, so they switch on and off with it: the rtk Bash hook, a prompt hook that adds search hits to code and vault questions, and a session hook that prints a repo's map card. The plugin never edits your `settings.json`.
+vault-kit turns an [Obsidian](https://obsidian.md) vault into a place where Claude Code can find its way around, make notes and work on code from the first session. Ask Claude to "set up vault-kit" and one skill does the whole job:
 
-Every version is pinned in `plugins/vault-kit/tooling.json`, the one list the scripts read.
+- **New vault:** builds a clean folder structure with maps, a home note, a rules file for Claude, a lessons log and note templates. None of the content is ours; Claude interviews you and writes your goals in your own words.
+- **Existing vault:** changes nothing about how you work. It checks which good practices you already have (under any name), uses your folders, and offers only what is missing, one change at a time.
+- **Context tooling:** installs and wires up tools that make Claude cheaper and better at finding things in your notes and code.
+
+Every change waits for your approval, nothing is ever deleted, and running it again is safe.
+
+Works on **Linux** and **Windows 10/11**.
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Requirements](#requirements)
+- [The skills](#the-skills)
+- [What a new vault looks like](#what-a-new-vault-looks-like)
+- [Using it with an existing vault](#using-it-with-an-existing-vault)
+- [The practices](#the-practices)
+- [The context tooling](#the-context-tooling)
+- [Safety and undo](#safety-and-undo)
+- [Command reference](#command-reference)
+- [Configuration](#configuration)
+- [Windows notes](#windows-notes)
+- [Troubleshooting](#troubleshooting)
+- [For agents working in this repo](#for-agents-working-in-this-repo)
+- [Licence](#licence)
+
+## Quick start
+
+1. Install the [requirements](#requirements) and open your vault folder in Obsidian once.
+2. In Claude Code, add the marketplace and install the plugin (`<owner>` is the GitHub account this repo lives under):
+
+   ```
+   /plugin marketplace add <owner>/claude-skills
+   /plugin install vault-kit@claude-skills
+   ```
+
+3. Say **"set up vault-kit"**, answer the short interview and approve each step.
+4. Restart Claude Code at the end so the newly installed tools load.
+
+If you wired any of the same hooks or servers by hand before, remove those; they would run twice. Setup and verify warn you about this.
 
 ## Requirements
 
 You install these yourself; vault-kit never does:
 
-- [Obsidian](https://obsidian.md/download), with your vault opened in it once (so the vault has a `.obsidian/` folder)
-- Node 24 or newer
-- [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.13 or newer
-- git and the `claude` CLI
-- `~/.local/bin` on your PATH (Windows: `%USERPROFILE%\.local\bin` and the npm prefix folder). The hooks and servers call `rtk`, `codegraph` and `context-mode` by name.
+| Requirement | Version | Get it |
+|---|---|---|
+| Obsidian | any | [obsidian.md/download](https://obsidian.md/download) |
+| Node.js | 24 or newer | [nodejs.org](https://nodejs.org/en/download) |
+| uv | 0.13 or newer | [docs.astral.sh/uv](https://docs.astral.sh/uv/getting-started/installation/) |
+| git | any recent | [git-scm.com](https://git-scm.com/downloads) (on Windows this includes Git Bash, which Claude Code uses for hooks) |
+| Claude Code | current | [Claude Code docs](https://docs.claude.com/en/docs/claude-code/setup) |
 
-Tested on Linux. The macOS and Windows paths are written but not tested.
-
-## Install
-
-```
-/plugin marketplace add <owner>/claude-skills
-/plugin install vault-kit@claude-skills
-```
-
-Then ask Claude to "set up vault-kit" and restart Claude Code. Your goals and rules come from a short interview; the plugin ships none of its own content. If you wired the same hooks or servers by hand earlier, remove those: they would run twice. Setup and verify warn about this.
+Your PATH also needs `~/.local/bin` (Windows: `%USERPROFILE%\.local\bin` and `%USERPROFILE%\.local`). That is where setup puts the tools it installs.
 
 ## The skills
 
-- **setup-vault** ("set up vault-kit"): the one entry point. It surveys your vault, then either builds a new one or reviews your existing one against the practices list, interviews you for your goals and private-files list, installs the tooling, offers a map-rebuild schedule and a local git repository, and ends with verify. Every write waits for your approval and re-running is safe.
-- **verify-tooling** ("verify tooling", "check my Claude setup"): runs `scripts/check.mjs`. PASS, WARN or FAIL for the plugin, hooks, servers, each requirement, live checks (rtk rewrite, model checksum, graphrag self-test, config, vault) and, as WARN only, whether the vault has a router CLAUDE.md, a lessons log and folder maps. It changes nothing.
-- **vault-change**: draft changes outside the vault, show one diff, apply after approval, refuse if a file changed meanwhile, verify byte for byte, commit by explicit path.
-- **session-handover**: record decisions and lessons, update the project's progress "Start here" block, regenerate the current-state note, commit locally, print the line that resumes.
+| Skill | Say | What it does |
+|---|---|---|
+| **setup-vault** | "set up vault-kit" | The one entry point. Surveys your vault, builds a new one or reviews yours, interviews you for your goals and private files, installs the tooling, offers local git, a safety guard and a map-rebuild timer, then runs verify. |
+| **verify-tooling** | "verify tooling", "check my Claude setup" | A health check. PASS, WARN or FAIL for the plugin, hooks, servers, every requirement and the vault basics. Changes nothing. |
+| **vault-change** | used by Claude for any note edit longer than one line | Drafts changes outside the vault, shows one diff, applies after you approve, refuses if a file changed in the meantime, and commits only the named files. |
+| **session-handover** | "wrap up", "handover" | Ends a session so the next one can pick up cold: records decisions and lessons, updates the project's "Start here" block, refreshes the current-state note, commits locally and prints the line that resumes. |
 
-## The vault part
+## What a new vault looks like
 
-**New or empty vault.** `setup.mjs apply scaffold --vault <path>` writes `vault-template/` into the folder: the folders `00 Home`, `10 Projects`, `20 Knowledge`, `30 Ideas`, `90 System` (with `Templates/`) and `99 Archive`, each with a `_Map.md`, a Home note, a router `CLAUDE.md` (approval tiers, private-files list, communication style, scope rules, note types, large-note reading rule, delegation rules, the weekly-review habit), a goals document with prompts only, a lessons log, a Notes From Claude note, a generated Vault Current State note, templates for projects (with optional `repo:` and `map:` for code projects), knowledge, ideas and the weekly review, `.obsidian/templates.json` (so Obsidian already knows the templates folder) and a `.gitignore`. Reviews go in `90 System/Reviews/`, created with the first review. It writes only files that do not exist, never overwrites, moves or renames, and a second run writes nothing. Open the folder in Obsidian once.
+```
+00 Home/          Home.md, the starting point linking every map
+10 Projects/      one note per project (optional repo: and map: for code projects)
+20 Knowledge/     reusable ideas and how-tos
+30 Ideas/         things not started yet
+90 System/        CLAUDE.md rules, goals, Lessons, Notes From Claude,
+                  Vault Current State, Templates/ (Reviews/ appears with the first review)
+99 Archive/       retired notes; nothing is deleted
+CLAUDE.md         the router Claude reads every session
+```
 
-**Existing vault.** Nothing is restructured. `setup.mjs survey --vault <path>` (read-only JSON) reports which practices from `plugins/vault-kit/practices.md` you already have, by role not by folder name. The skill offers missing ones one at a time as diffs adapted to your names; an existing `CLAUDE.md` is extended only with your approval.
+Each folder has a `_Map.md`: a short index of what belongs there and what does not, so Claude finds notes without scanning the whole vault. Keep each map current when you add a note.
 
-**Safety and undo.** Every `apply` that writes into an existing vault needs a clean git repository (it first commits an empty `vault-kit checkpoint before <step>` restore point) and refuses a non-empty vault that is not a git repository until `apply git` has run. `.vault-kit/created.json` lists every file vault-kit created with its sha256 and the practices version set applied; it is meant to be committed, so undo works on another machine. `apply undo --vault <path>` moves created files that are unchanged into `99 Archive/vault-kit-undo-<date>/`, keeps and lists files you have edited, removes the timer and deletes nothing (it does not need a clean tree, so it can run after you edit). `apply guard --vault <path> [--private <path>]... [--hook]` writes real enforcement into the vault's own `.claude/settings.json` (add-only merge, old file backed up): deny rules for Read, Edit and Write on your private paths, allow rules for read-only commands, and with `--hook` a project hook, `tools/vault-guard.py`, that blocks `rm` inside the vault, `git add` of everything or a directory, and `git push`. These are enforcement; the text in `CLAUDE.md` is not.
+What the key files are for:
 
-**Code projects.** `Project Template.md` has optional `repo:` and `map:` fields. `apply repo-pointer --repo <path> --note <vault note>` adds a marked block (`<!-- vault-kit:start -->` to `<!-- vault-kit:end -->`) to the repo's `CLAUDE.md` pointing at the vault note and its progress; re-running replaces only that block and nothing is committed in the repo.
+- **`CLAUDE.md`** (the router): approval tiers, your private-files list, communication style, scope rules, where things live, note types, how to read large notes, and how to hand work to cheaper models (Haiku-class reads, Sonnet-class builds, Opus-class only for hard calls).
+- **Goals and Intended Use**: headings and prompts only. Claude fills it from your answers, so its advice matches your priorities.
+- **Lessons**: one line per mistake, newest first, each ending with "Next time:". Stops the same mistake twice.
+- **Notes From Claude**: Claude's own short note on what works in this vault.
+- **Vault Current State**: generated counts, recent changes and tool versions. Look facts up here instead of typing them by hand.
+- **Templates**: project (with a "Start here" progress block and a newest-first decision log), knowledge, idea and weekly review. Obsidian is pointed at the folder for you.
+- **Weekly review**: a habit, not a timer. Ask Claude for a "weekly review"; it turns any lesson seen twice into a rule or a skill (shown as a diff).
 
-**Upgrades.** Each practice in `practices.md` has a version. `survey` reports `newOrUpdated`: practices new or higher than the set recorded in `created.json`; the skill offers only those.
+## Using it with an existing vault
 
-**Schedule.** `setup.mjs apply schedule --every weekly|daily|off` rebuilds the maps with `build-maps.py` on a timer: a systemd user timer on Linux (tested), a launchd agent on macOS and `schtasks` on Windows (written, untested). `plan schedule` shows what it would write; `off` removes only what vault-kit made. The unit records the plugin folder, so run it again after a plugin update moves that folder.
+vault-kit adapts to you. If something in your vault already does the job of a vault-kit practice, that counts, and vault-kit uses yours instead of adding a second one:
 
-**Git.** `setup.mjs apply git --vault <path>` runs `git init` and writes `.gitignore` if the vault is not a repository; `--commit` makes one first commit by explicit paths. It never adds a remote and never pushes.
+| vault-kit practice | Also recognised |
+|---|---|
+| archive folder | `Archive`, `4 Archive`, `_archive` |
+| templates folder | the folder set in Obsidian's Templates or Templater settings |
+| home note | `Index`, `Home`, `README`, `Dashboard`, `Start here` |
+| folder maps | MOC notes, folder notes, an index note, a Dataview or Bases index |
+| router | an existing `CLAUDE.md` or `AGENTS.md` |
+| lessons log | `Learnings`, `Mistakes`, `Retro`, a lessons section |
+| decision log | ADRs, a decisions section |
+| goals | any goals, mission, about-me or north-star note |
 
-**Practices** (ids in `practices.md`): router-claude-md, approval-tiers, archive-not-delete, folder-maps, home-note, goals-document, lessons-log, claude-notes, current-state-note, note-types-frontmatter, link-first-mention, volatile-facts-generated, large-note-rule, decision-log, progress-start-here, vault-in-git, diff-before-apply, session-handover, subagents-draft-outside, repo-maps.
+The skill shows a table of each practice as **present**, **equivalent** (with what matched) or **missing**. After you confirm, it records your folder names in `.vault-kit/conventions.json`, and every later step follows them. It offers missing practices one at a time, placed in your folders. Your own `CLAUDE.md` is only ever extended with an approved diff, never replaced. If you have a good practice vault-kit has no entry for, Claude says so and leaves it alone.
 
-## Config
+Changing an existing vault needs a clean git repository first, so there is always a restore point (see [Safety and undo](#safety-and-undo)).
 
-`~/.config/vault-kit/config.json` (Windows `%APPDATA%\vault-kit\config.json`; `VAULT_KIT_CONFIG` overrides the path):
+## The practices
+
+The full checklist, with the purpose and known equivalents of each, is in [`plugins/vault-kit/practices.md`](plugins/vault-kit/practices.md).
+
+| Practice | What it is for |
+|---|---|
+| router-claude-md | Tell Claude where the real context lives and what rules apply. |
+| approval-tiers | Work fast on safe things, stop where a mistake would be costly. |
+| archive-not-delete | Retire notes somewhere findable instead of deleting. |
+| folder-maps | A short index per folder so Claude finds notes without scanning. |
+| home-note | One place to start. |
+| goals-document | Advice based on your actual priorities. |
+| lessons-log | Stop the same mistake happening twice. |
+| claude-notes | Carry working knowledge between sessions. |
+| current-state-note | Look facts up instead of remembering them. |
+| note-types-frontmatter | Filter notes by kind. |
+| link-first-mention | Build the link graph without link spam. |
+| volatile-facts-generated | Keep changing numbers right by generating them. |
+| large-note-rule | Stop a huge note being read whole every session. |
+| decision-log | Remember what was settled and why. |
+| progress-start-here | Resume a project from a few lines. |
+| vault-in-git | History, undo, and commits that never sweep up unrelated edits. |
+| diff-before-apply | One visible, approved change at a time. |
+| session-handover | Start the next session cold without losing the thread. |
+| subagents-draft-outside | Cheap models read, one writer keeps the vault consistent. |
+| repo-maps | Find code and notes by meaning, not just by text search. |
+| note-templates | New notes start from a consistent shape. |
+
+Each practice has a version. When a new plugin version adds or improves a practice, re-running setup offers only those.
+
+## The context tooling
+
+| Tool | Version | What it does |
+|---|---|---|
+| [rtk](https://github.com/rtk-ai/rtk) | 1.2.1 | Compresses shell output before it reaches Claude, so long command output costs less. |
+| [codegraph](https://github.com/colbymchenry/codegraph) | 1.6.4 | Indexes a code repo so Claude gets a function's source, callers and blast radius in one call. |
+| [context-mode](https://github.com/mksglu/context-mode) | 2.2.4 | Runs big data jobs in a sandbox and returns only the answer, keeping large output out of the chat. |
+| [graphify](https://github.com/Graphify-Labs/graphify) | 0.9.121 | Builds a map of a repo plus the vault notes about it. |
+| graphrag (ships in the plugin) | | Answers "where does X happen" by meaning over those maps, fully local, using the [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) model. |
+| Python 3.14 (via uv) | 3.14 | Runs the plugin's Python tools. |
+
+The plugin itself provides:
+
+- **Three hooks**: the rtk shell hook; a prompt hook that adds the closest code and notes to code and vault questions; and a session hook that prints a repo's map card at the start.
+- **Two MCP servers**: codegraph and context-mode.
+
+They switch on and off with the plugin. vault-kit never edits your own `settings.json`. Every version is pinned in [`plugins/vault-kit/tooling.json`](plugins/vault-kit/tooling.json).
+
+## Safety and undo
+
+- **Restore point first.** Every step that writes into an existing vault needs a clean git repository and makes an empty `vault-kit checkpoint before <step>` commit first. A non-empty vault that is not a git repository is refused until you run the git step.
+- **Nothing deleted.** Undo moves the files vault-kit created, if you have not edited them, into your archive folder (`vault-kit-undo-<date>/`). Files you edited stay and are listed. The record of what was created, `.vault-kit/created.json`, is meant to be committed so undo works on another machine.
+- **Never pushed.** The git step works locally only: no remote, no push.
+- **Synced folders.** A vault in OneDrive, Dropbox, Google Drive or iCloud Drive, with Syncthing, or with Obsidian Sync on gets a warning that a `.git` folder can break there, and needs `--synced-ok` to continue.
+- **Real enforcement (optional).** The guard step writes rules into the vault's own `.claude/settings.json` (merged, old file backed up). It blocks Claude from reading or editing your private paths and allows read-only commands. With `--hook` it also blocks `rm` inside the vault, `git add` of everything or a whole folder, and `git push`. Text rules in `CLAUDE.md` guide Claude; these settings actually stop it.
+
+## Command reference
+
+The skills run these for you. Run them yourself to repeat or inspect a step. `S` is `node <plugin folder>/scripts/setup.mjs`.
+
+| Command | What it does |
+|---|---|
+| `$S survey --vault <path>` | Read-only report of each practice: present, equivalent or missing. |
+| `$S plan [step]` | Shows what a step would do, without doing it. |
+| `$S apply scaffold --vault <path> [--only <roles>]` | Writes missing template files only; never overwrites. `--only` adds named parts to an existing vault. |
+| `$S apply conventions --vault <path> --set role=path` | Records your own folder names. |
+| `$S apply git --vault <path> [--commit] [--synced-ok]` | Local git repository and `.gitignore`; optional first commit. |
+| `$S apply guard --vault <path> [--private <path>]... [--hook]` | Writes the enforcement rules above. |
+| `$S apply install` | Installs the pinned tools and the model. |
+| `$S apply vault --vault <path> --map <name>=<repo>[:<notes folder>]` | Writes the config and builds a repo map. |
+| `$S apply repo-pointer --repo <path> --note <vault note>` | Adds a marked block to a repo's `CLAUDE.md` pointing at its vault note. Never commits in the repo. |
+| `$S apply schedule --every weekly\|daily\|off` | Rebuilds maps on a timer (systemd user timer on Linux, Task Scheduler on Windows). |
+| `$S apply undo --vault <path>` | Archives unchanged files vault-kit created and removes the timer. |
+| `$S apply verify` | Runs the health check. |
+| `node <plugin folder>/scripts/check.mjs` | The health check on its own (`--json` for machine output). |
+
+Add `--platform win32` to `plan`, `survey` or `check.mjs --dry` to see the Windows version of a command on any machine.
+
+## Configuration
+
+`~/.config/vault-kit/config.json` (Windows: `%APPDATA%\vault-kit\config.json`; the `VAULT_KIT_CONFIG` variable overrides the path). The `apply vault` step writes it:
 
 ```json
 { "vault": "~/path/to/vault", "maps_dir": "~/path/to/maps",
   "maps": { "<name>": { "repo": "~/path/to/repo", "notes": ["<vault-relative folder>"] } } }
 ```
 
-`apply vault --vault <path> --map <name>=<repo>[:<notes folder>,...]` writes it. Maps are built into `maps_dir`; nothing is written inside your repos or vault. Programs go to `~/.local/bin`, the model to `~/.local/share/bge-small-en-v1.5/`.
+Maps are built in `maps_dir`; nothing is written inside your repos. Tools go to `~/.local/bin` and the model to `~/.local/share/bge-small-en-v1.5/`. Your folder names live in `<vault>/.vault-kit/conventions.json`.
+
+## Windows notes
+
+- Hooks call `rtk` and `uv` directly (both are real `.exe` files; Claude Code runs hooks through Git Bash). The MCP servers start through `scripts/run.mjs`, which finds npm's `.cmd` launchers.
+- The map timer is a Task Scheduler task named `vault-kit-maps`.
+- The repo and the vault template use LF line endings (`.gitattributes`), so file hashes and scripts match across machines.
+- Status: tested on Linux. The Windows code paths are covered by a simulated self-test (`node plugins/vault-kit/scripts/selftest.mjs`) but have not yet run on a Windows machine. Reports from Windows users are welcome.
+
+## Troubleshooting
+
+- **Something not working?** Say "verify tooling". Each FAIL line names what is wrong.
+- **Hooks or tools run twice:** remove any copies you wired by hand in your own `settings.json` or with `claude mcp add`.
+- **A step refuses to write:** commit or stash your vault changes first; vault-kit needs a clean restore point.
+- **Map timer stopped after a plugin update:** run the schedule step again; the timer records the plugin folder.
+- **Want it all gone:** `apply undo`, then `/plugin uninstall vault-kit@claude-skills`.
 
 ## For agents working in this repo
+
+Reference for Claude or anyone changing this repo.
+
+<details>
+<summary>File map, invariants, tests</summary>
 
 File map:
 
@@ -75,13 +229,16 @@ File map:
 - `plugins/vault-kit/tooling.json`: the one list of requirements. Each entry has id, kind, pinned version, check, install, why. Hook and MCP entries are marked `provided_by: "plugin"` and carry the command or server name the checker looks for.
 - `plugins/vault-kit/hooks/hooks.json`: the three hooks the plugin registers (`rtk hook claude`, `prompt-context.py`, `graphrag.py session`). Commands use bare program names and `${CLAUDE_PLUGIN_ROOT}`.
 - `plugins/vault-kit/.mcp.json`: the `codegraph` and `context-mode` servers, bare commands.
-- `plugins/vault-kit/scripts/check.mjs`: report-only verifier; also exports the helpers `setup.mjs` imports. Importing it does not run the report.
-- `plugins/vault-kit/scripts/setup.mjs`: `survey`, `plan`, and steps `install`, `vault`, `scaffold`, `git`, `guard`, `schedule`, `verify`, plus the apply-only `undo` and `repo-pointer`.
+- `plugins/vault-kit/scripts/run.mjs`: the launcher (`node run.mjs <program> [args]`): finds a program on PATH (Windows: `.cmd`, `.exe`, then bare), starts it with stdio inherited, forwards signals and exit code; `.mcp.json` starts both servers through it, and setup and check use it for every program call; `hooks.json` calls `rtk` and `uv` directly to avoid a Node start on every Bash call and prompt. Also exports `exec`, `findProgram`, `buildSpawn` for the other scripts.
+- `plugins/vault-kit/scripts/platform.mjs`: handles `--platform win32|linux` (simulates that platform for `plan`, `survey` and `check --dry`).
+- `plugins/vault-kit/scripts/selftest.mjs`: runs the Windows code paths with a simulated platform and fake PATH and asserts the commands.
+- `plugins/vault-kit/scripts/check.mjs`: report-only verifier (`--dry` prints the commands); also exports the helpers `setup.mjs` imports. Importing it does not run the report.
+- `plugins/vault-kit/scripts/setup.mjs`: `survey`, `plan`, and steps `install`, `vault`, `scaffold`, `git`, `guard`, `schedule`, `verify`, plus the apply-only `undo`, `repo-pointer` and `conventions`.
 - `plugins/vault-kit/skills/setup-vault/SKILL.md`: the one entry point (orient, branch new or existing, interview, tooling, git, verify). It calls the scripts.
 - `plugins/vault-kit/skills/verify-tooling/SKILL.md`: runs `check.mjs`.
 - `plugins/vault-kit/skills/vault-change/SKILL.md`, `skills/session-handover/SKILL.md`: generic vault workflows; instructions only, no scripts.
 - `plugins/vault-kit/vault-template/`: the files `apply scaffold` writes into a new vault (placeholders `{{vault name}}`, `{{date}}`, `{{private files}}`; files under `90 System/Templates/` keep Obsidian's own `{{date}}` and `{{title}}`).
-- `plugins/vault-kit/practices.md`: the 20-practice checklist; `survey` reads the ids from its `## N. id` headings and has one detector per id in `setup.mjs`.
+- `plugins/vault-kit/practices.md`: the 21-practice checklist (Purpose, Equivalents, version); `survey` reads the ids from its `## N. id` headings and has one detector, with its equivalents, per id in `setup.mjs`.
 - `plugins/vault-kit/tools/graphrag.py`: meaning search over a map (index, ask, hook, session, doctor, brief, summarise, selftest).
 - `plugins/vault-kit/tools/build-maps.py`: rebuilds the maps named in the config.
 - `plugins/vault-kit/tools/graphify-obsidian.py`: exports a map as Obsidian notes.
@@ -107,6 +264,8 @@ Tests (run from the repo root; use a temp `HOME` for anything that writes):
 - `uv run -q --script plugins/vault-kit/tools/graphrag.py selftest` (prints `selftest ok`)
 - `python3 plugins/vault-kit/tools/prompt-context.py test` (prints `ok`)
 - `node plugins/vault-kit/scripts/check.mjs` (read-only; `--json` for machine output; exit 1 on any FAIL)
+- `node plugins/vault-kit/scripts/selftest.mjs` (prints `selftest ok`) and `node plugins/vault-kit/scripts/check.mjs --dry --platform win32`; `node plugins/vault-kit/scripts/setup.mjs plan schedule --platform win32`.
+- Existing-vault adaptation: a PARA-style vault (`1 Projects`, `4 Archive`, `Templates/`, root `Index.md`, `.obsidian/templates.json`) must survey as archive, templates and home `equivalent` and nothing else present; a vault with MOC notes and an `AGENTS.md` must survey folder maps and router as `equivalent`; `apply conventions`, then `apply git`, commit the owner's files, `apply scaffold --only lessons`, `apply undo` must archive into the owner's archive folder and create no `99 Archive`.
 - Vault part, in a temp `HOME` and a temp vault folder: `setup.mjs survey --vault <empty dir>`; `apply scaffold` twice (the second must write nothing; compare a tree hash); `survey` again; `apply guard --hook --private <p>` (clean git vault, merge into an existing settings.json, refusal on a dirty or non-git vault); `apply undo`; `apply repo-pointer` on a temp git repo with and without a CLAUDE.md, run twice; pipe hook JSON into `vault-guard.py` for each blocked and allowed command; `apply git` (add `--commit` with `GIT_AUTHOR_*`/`GIT_COMMITTER_*` set); `uv run -q --script plugins/vault-kit/tools/vault-facts.py --vault <vault>` twice; `apply schedule --every weekly --no-enable` then `--every off --no-enable`, with `systemd-analyze verify --user` on the two unit files in between. `--no-enable` keeps `systemctl` away from the real user manager. `survey` on a real vault must leave `git status --porcelain` unchanged.
 - `node plugins/vault-kit/scripts/setup.mjs plan`, and `HOME=<tmp> node plugins/vault-kit/scripts/setup.mjs apply install` twice; the second run must print only `ok` lines.
 - Plugin load: `HOME=<tmp> claude plugin marketplace add <repo path>`, `HOME=<tmp> claude plugin install vault-kit@claude-skills`, then `claude plugin list` and `claude mcp list` in that HOME show the plugin and `plugin:vault-kit:codegraph` / `plugin:vault-kit:context-mode` Connected. For hooks, `claude -p --debug-file <file> "x"` with that HOME logs `Registered 3 hooks` and each hook command.
@@ -117,6 +276,8 @@ Adding a practice: add a `## N. id` entry to `practices.md` and a detector with 
 
 Bumping a pinned version: change `version` and `check` in the `tooling.json` entry; for `rtk`, also the release URL, `checksums` URL and the asset names; for `bge-model`, the commit in both URLs and both sha256 values (and `MODEL_SHA` in `graphrag.py`); for graphify, the `install` command. Then run `check.mjs`, and `apply install` in a temp HOME.
 
+</details>
+
 ## Licence
 
-MIT. rtk-oss is Apache-2.0; the other tools keep their own licences.
+MIT. [rtk](https://github.com/rtk-ai/rtk) is Apache-2.0; the other tools keep their own licences.

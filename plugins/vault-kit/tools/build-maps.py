@@ -30,7 +30,12 @@ import sys
 import time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
-GRAPHRAG = ["uv", "run", "-q", "--script", os.path.join(TOOLS, "graphrag.py")]
+def exe(name):
+    """Full path from PATH/PATHEXT (npm and uv tools are .cmd or .exe shims on Windows)."""
+    return shutil.which(name) or name
+
+
+GRAPHRAG = [exe("uv"), "run", "-q", "--script", os.path.join(TOOLS, "graphrag.py")]
 EXPORTER = os.path.join(TOOLS, "graphify-obsidian.py")
 ENV_FILE = re.compile(r"(^|/)\.env")
 
@@ -53,7 +58,7 @@ def load_config():
 
 
 def git(repo, *args):
-    return subprocess.run(["git", "-C", repo, *args], capture_output=True, check=True).stdout
+    return subprocess.run([exe("git"), "-C", repo, *args], capture_output=True, check=True).stdout
 
 
 def note_files(cfg, m):
@@ -157,7 +162,7 @@ def rebuild(cfg, name, m, summarise):
     corpus = build_corpus(cfg, name, m)
     env = {**os.environ, "GRAPHIFY_BACKEND": "none", "GRAPHIFY_OUT": os.path.abspath(f"{maps}/{name}/graphify-out"),
            "GRAPHIFY_QUERY_LOG_DISABLE": "1"}
-    run(["graphify", "update", corpus, "--force"], env=env, cwd=maps)
+    run([exe("graphify"), "update", corpus, "--force"], env=env, cwd=maps)
     export(cfg, name, summarise)
     run([*GRAPHRAG, "index", name, *([os.path.expanduser(m["repo"])] if m.get("repo") else [])], cwd=maps)
     check_map(cfg, name)

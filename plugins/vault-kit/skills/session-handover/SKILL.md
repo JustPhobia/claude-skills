@@ -5,7 +5,7 @@ description: Close a working session so a new chat can resume cold. Records deci
 
 # Hand over the session
 
-The vault path is `vault` in the vault-kit config (`~/.config/vault-kit/config.json`). Follow the vault's `CLAUDE.md` for approvals: draft the changes below and apply them through the `vault-change` skill (one diff, one approval).
+The vault path is `vault` in the vault-kit config (`~/.config/vault-kit/config.json`). If `<vault>/.vault-kit/conventions.json` exists, use its role-to-path map (projects, lessons, claude-notes, current-state, maps, ...) instead of the default folder names below; the owner's own folders win. Follow the vault's `CLAUDE.md` for approvals: draft the changes below and apply them through the `vault-change` skill (one diff, one approval).
 
 1. **Decisions.** For each decision made this session, add an entry at the top of the project's `decisions.md`: the date and decision, what was decided, why and what it was chosen over, and what would make you revisit it. Skip anything not actually decided.
 2. **Lessons.** For each correction the owner gave, add one line at the top of the entries in `90 System/Lessons.md`: date, area, what happened, **Next time:** the rule. If there were none, add none.

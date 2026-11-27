@@ -373,7 +373,7 @@ def ask(name, question, k_code=5, k_notes=3):
 
 def ask_claude(prompt, count=0):
     """One `claude -p` call; returns (reply text, cost in dollars). Names and paths only go in the prompt."""
-    run = subprocess.run(["claude", "-p", "--model", "haiku", "--output-format", "json"], input=prompt, text=True,
+    run = subprocess.run([__import__("shutil").which("claude") or "claude", "-p", "--model", "haiku", "--output-format", "json"], input=prompt, text=True,
                          capture_output=True, cwd=MAPS, timeout=300, check=True)
     reply = json.loads(run.stdout)
     return reply["result"], reply.get("total_cost_usd", 0)

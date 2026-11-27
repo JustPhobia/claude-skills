@@ -5,21 +5,32 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "rtk hook claude" }
+          {
+            "type": "command",
+            "command": "rtk hook claude"
+          }
         ]
       }
     ],
     "UserPromptSubmit": [
       {
         "hooks": [
-          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/tools/prompt-context.py\"", "timeout": 35 }
+          {
+            "type": "command",
+            "command": "uv run -q --script \"${CLAUDE_PLUGIN_ROOT}/tools/prompt-context.py\"",
+            "timeout": 35
+          }
         ]
       }
     ],
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "uv run -q --script \"${CLAUDE_PLUGIN_ROOT}/tools/graphrag.py\" session", "timeout": 10 }
+          {
+            "type": "command",
+            "command": "uv run -q --script \"${CLAUDE_PLUGIN_ROOT}/tools/graphrag.py\" session",
+            "timeout": 10
+          }
         ]
       }
     ]

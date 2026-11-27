@@ -1,10 +1,13 @@
-#!/usr/bin/env python3
+# /// script
+# requires-python = "==3.14.*"
+# dependencies = []
+# ///
 """PreToolUse hook for Bash, installed in a vault's own .claude/settings.json by `setup.mjs apply guard --hook`.
 
 Reads the hook JSON on stdin. Exit 2 with a message blocks the command; exit 0 allows it.
 Blocks, when the command acts inside the vault: `rm` on a path inside it, `git add -A`, `git add --all`,
 `git add .`, `git add <directory>`, and `git push`. Usage: vault-guard.py <vault path> (or $CLAUDE_PROJECT_DIR).
-Standard library only. `vault-guard.py test` runs a self-check.
+Standard library only. Run it with `uv run -q --script vault-guard.py <vault>`; `... test` runs a self-check.
 """
 import json
 import os

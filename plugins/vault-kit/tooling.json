@@ -23,9 +23,6 @@
             }
           ]
         },
-        "darwin": {
-          "path": "/Applications/Obsidian.app"
-        },
         "win32": {
           "any": [
             {
@@ -47,7 +44,7 @@
       "version": ">=24",
       "check": "node --version",
       "install": null,
-      "hint": "Install Node 24 yourself: Fedora `sudo dnf install nodejs`, macOS `brew install node`, Windows `winget install OpenJS.NodeJS`.",
+      "hint": "Install Node 24 yourself: Fedora `sudo dnf install nodejs`, Windows `winget install OpenJS.NodeJS`.",
       "why": "Runs the setup and verify scripts, and the npm tools."
     },
     {
@@ -75,7 +72,7 @@
       "id": "rtk",
       "kind": "binary",
       "version": "1.2.1",
-      "check": "{bin}/rtk --version",
+      "check": "rtk --version",
       "install": {
         "all": [
           "@download"
@@ -87,8 +84,6 @@
         "assets": {
           "linux-x64": "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
           "linux-arm64": "rtk-oss-aarch64-unknown-linux-musl.tar.gz",
-          "darwin-x64": "rtk-oss-x86_64-apple-darwin.tar.gz",
-          "darwin-arm64": "rtk-oss-aarch64-apple-darwin.tar.gz",
           "win32-x64": "rtk-oss-x86_64-pc-windows-msvc.zip"
         },
         "binary": {
@@ -103,7 +98,7 @@
       "id": "codegraph",
       "kind": "npm",
       "version": "1.6.4",
-      "check": "{bin}/codegraph --version",
+      "check": "codegraph --version",
       "install": {
         "all": [
           "npm i -g --prefix {prefix} @colbymchenry/codegraph@1.6.4"
@@ -115,7 +110,7 @@
       "id": "context-mode",
       "kind": "npm",
       "version": "2.2.4",
-      "check": "{bin}/context-mode --version",
+      "check": "context-mode --version",
       "install": {
         "all": [
           "npm i -g --prefix {prefix} context-mode@2.2.4"
@@ -204,7 +199,8 @@
       "hook": {
         "event": "PreToolUse",
         "matcher": "Bash",
-        "command": "rtk hook claude"
+        "command": "rtk hook claude",
+        "program": "rtk"
       },
       "why": "Routes every Bash call through rtk.",
       "provided_by": "plugin",
@@ -217,8 +213,9 @@
       "version": "any",
       "hook": {
         "event": "UserPromptSubmit",
-        "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/tools/prompt-context.py\"",
-        "timeout": 35
+        "command": "uv run -q --script \"${CLAUDE_PLUGIN_ROOT}/tools/prompt-context.py\"",
+        "timeout": 35,
+        "program": "uv"
       },
       "why": "Adds code-index and meaning-search hits to code and vault questions.",
       "provided_by": "plugin",
@@ -232,7 +229,8 @@
       "hook": {
         "event": "SessionStart",
         "command": "uv run -q --script \"${CLAUDE_PLUGIN_ROOT}/tools/graphrag.py\" session",
-        "timeout": 10
+        "timeout": 10,
+        "program": "uv"
       },
       "why": "Prints the map card of the repo a session starts in.",
       "provided_by": "plugin",

@@ -1,6 +1,23 @@
 {
   "mcpServers": {
-    "codegraph": { "command": "codegraph", "args": ["serve", "--mcp"] },
-    "context-mode": { "command": "context-mode", "args": ["server", "--agent", "claude-code"] }
+    "codegraph": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/run.mjs",
+        "codegraph",
+        "serve",
+        "--mcp"
+      ]
+    },
+    "context-mode": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/run.mjs",
+        "context-mode",
+        "server",
+        "--agent",
+        "claude-code"
+      ]
+    }
   }
 }
