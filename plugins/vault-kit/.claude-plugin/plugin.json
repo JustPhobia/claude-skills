@@ -1,0 +1,8 @@
+{
+  "name": "vault-kit",
+  "version": "0.1.0",
+  "description": "Set up and verify the context tooling (rtk, codegraph, context-mode, graphify, local meaning search) for an Obsidian vault used with Claude Code.",
+  "author": {
+    "name": "vault-kit contributors"
+  }
+}

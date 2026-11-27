@@ -1,0 +1,243 @@
+{
+  "schema": 1,
+  "placeholders": {
+    "{bin}": "per-user program folder: ~/.local/bin (Windows %USERPROFILE%\\.local\\bin); must be on PATH",
+    "{prefix}": "npm install prefix: ~/.local"
+  },
+  "entries": [
+    {
+      "id": "obsidian",
+      "kind": "app",
+      "version": "any",
+      "check": {
+        "linux": {
+          "any": [
+            {
+              "cmd": "flatpak info md.obsidian.Obsidian"
+            },
+            {
+              "cmd": "obsidian --version"
+            },
+            {
+              "glob": "~/Applications/Obsidian*.AppImage"
+            }
+          ]
+        },
+        "darwin": {
+          "path": "/Applications/Obsidian.app"
+        },
+        "win32": {
+          "any": [
+            {
+              "path": "%LOCALAPPDATA%\\Programs\\Obsidian\\Obsidian.exe"
+            },
+            {
+              "path": "%LOCALAPPDATA%\\Obsidian\\Obsidian.exe"
+            }
+          ]
+        }
+      },
+      "install": null,
+      "hint": "Install it yourself from https://obsidian.md/download, then open your vault folder in it once.",
+      "why": "The vault is an Obsidian vault; the maps are exported as Obsidian notes."
+    },
+    {
+      "id": "node",
+      "kind": "binary",
+      "version": ">=24",
+      "check": "node --version",
+      "install": null,
+      "hint": "Install Node 24 yourself: Fedora `sudo dnf install nodejs`, macOS `brew install node`, Windows `winget install OpenJS.NodeJS`.",
+      "why": "Runs the setup and verify scripts, and the npm tools."
+    },
+    {
+      "id": "uv",
+      "kind": "binary",
+      "version": ">=0.13",
+      "check": "uv --version",
+      "install": null,
+      "hint": "Install uv yourself: https://docs.astral.sh/uv/getting-started/installation/",
+      "why": "Runs the Python tools with pinned dependencies and installs graphify."
+    },
+    {
+      "id": "python",
+      "kind": "uv-python",
+      "version": "3.14",
+      "check": "uv python find 3.14",
+      "install": {
+        "all": [
+          "uv python install 3.14"
+        ]
+      },
+      "why": "The Python tools and graphify are pinned to Python 3.14."
+    },
+    {
+      "id": "rtk",
+      "kind": "binary",
+      "version": "1.2.1",
+      "check": "{bin}/rtk --version",
+      "install": {
+        "all": [
+          "@download"
+        ]
+      },
+      "download": {
+        "url": "https://github.com/rtk-ai/rtk/releases/download/v1.2.1/{asset}",
+        "checksums": "https://github.com/rtk-ai/rtk/releases/download/v1.2.1/checksums.txt",
+        "assets": {
+          "linux-x64": "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
+          "linux-arm64": "rtk-oss-aarch64-unknown-linux-musl.tar.gz",
+          "darwin-x64": "rtk-oss-x86_64-apple-darwin.tar.gz",
+          "darwin-arm64": "rtk-oss-aarch64-apple-darwin.tar.gz",
+          "win32-x64": "rtk-oss-x86_64-pc-windows-msvc.zip"
+        },
+        "binary": {
+          "default": "rtk",
+          "win32": "rtk.exe"
+        }
+      },
+      "note": "rtk-oss (Apache-2.0, Bash output compression only). Do not install the default rtk edition.",
+      "why": "Compresses Bash tool output before it reaches the model."
+    },
+    {
+      "id": "codegraph",
+      "kind": "npm",
+      "version": "1.6.4",
+      "check": "{bin}/codegraph --version",
+      "install": {
+        "all": [
+          "npm i -g --prefix {prefix} @colbymchenry/codegraph@1.6.4"
+        ]
+      },
+      "why": "Code index: structure, callers and blast radius in one call."
+    },
+    {
+      "id": "context-mode",
+      "kind": "npm",
+      "version": "2.2.4",
+      "check": "{bin}/context-mode --version",
+      "install": {
+        "all": [
+          "npm i -g --prefix {prefix} context-mode@2.2.4"
+        ]
+      },
+      "why": "Keeps large tool output out of the conversation."
+    },
+    {
+      "id": "graphify",
+      "kind": "uv-tool",
+      "version": "0.9.121",
+      "check": "graphify --version",
+      "install": {
+        "all": [
+          "uv tool install --managed-python --python 3.14 graphifyy==0.9.121",
+          "graphify --version"
+        ]
+      },
+      "skill": {
+        "path": "~/.claude/skills/graphify/SKILL.md",
+        "line": "disable-model-invocation: true"
+      },
+      "note": "graphify rewrites its skill file on first run and drops the disable-model-invocation line; setup runs `graphify --version` once and then restores the line.",
+      "why": "Builds the code and notes graph the meaning search reads."
+    },
+    {
+      "id": "bge-model",
+      "kind": "model",
+      "version": "BAAI/bge-small-en-v1.5@5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+      "check": {
+        "path": "~/.local/share/bge-small-en-v1.5/model.onnx"
+      },
+      "install": {
+        "all": [
+          "@download"
+        ]
+      },
+      "download": {
+        "dir": "~/.local/share/bge-small-en-v1.5",
+        "files": [
+          {
+            "name": "model.onnx",
+            "url": "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/onnx/model.onnx",
+            "sha256": "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35"
+          },
+          {
+            "name": "tokenizer.json",
+            "url": "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/tokenizer.json",
+            "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+          }
+        ]
+      },
+      "why": "The local embedding model behind graphrag; its hash is checked on every load."
+    },
+    {
+      "id": "mcp-codegraph",
+      "kind": "mcp",
+      "version": "any",
+      "check": "claude mcp list",
+      "mcp": {
+        "name": "codegraph"
+      },
+      "why": "Gives Claude the codegraph_explore tool.",
+      "provided_by": "plugin",
+      "file": ".mcp.json",
+      "duplicate": "^codegraph:"
+    },
+    {
+      "id": "mcp-context-mode",
+      "kind": "mcp",
+      "version": "any",
+      "check": "claude mcp list",
+      "mcp": {
+        "name": "context-mode"
+      },
+      "note": "`context-mode doctor` reports FAIL about the plugin form; that is expected. Do not run `context-mode setup`.",
+      "why": "Gives Claude the ctx_* tools.",
+      "provided_by": "plugin",
+      "file": ".mcp.json",
+      "duplicate": "^context-mode:"
+    },
+    {
+      "id": "hook-rtk",
+      "kind": "hook",
+      "version": "any",
+      "hook": {
+        "event": "PreToolUse",
+        "matcher": "Bash",
+        "command": "rtk hook claude"
+      },
+      "why": "Routes every Bash call through rtk.",
+      "provided_by": "plugin",
+      "file": "hooks/hooks.json",
+      "duplicate": "rtk hook claude"
+    },
+    {
+      "id": "hook-prompt-context",
+      "kind": "hook",
+      "version": "any",
+      "hook": {
+        "event": "UserPromptSubmit",
+        "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/tools/prompt-context.py\"",
+        "timeout": 35
+      },
+      "why": "Adds code-index and meaning-search hits to code and vault questions.",
+      "provided_by": "plugin",
+      "file": "hooks/hooks.json",
+      "duplicate": "prompt-context\\.py"
+    },
+    {
+      "id": "hook-graphrag-session",
+      "kind": "hook",
+      "version": "any",
+      "hook": {
+        "event": "SessionStart",
+        "command": "uv run -q --script \"${CLAUDE_PLUGIN_ROOT}/tools/graphrag.py\" session",
+        "timeout": 10
+      },
+      "why": "Prints the map card of the repo a session starts in.",
+      "provided_by": "plugin",
+      "file": "hooks/hooks.json",
+      "duplicate": "graphrag\\.py\"? session"
+    }
+  ]
+}

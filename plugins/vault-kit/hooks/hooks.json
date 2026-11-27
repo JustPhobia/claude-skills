@@ -1,0 +1,27 @@
+{
+  "description": "Context tooling hooks: rtk Bash output compression, search hits on code and vault questions, and the repo map card at session start",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "rtk hook claude" }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/tools/prompt-context.py\"", "timeout": 35 }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "uv run -q --script \"${CLAUDE_PLUGIN_ROOT}/tools/graphrag.py\" session", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}

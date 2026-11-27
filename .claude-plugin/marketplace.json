@@ -1,0 +1,12 @@
+{
+  "name": "claude-skills",
+  "owner": { "name": "vault-kit contributors" },
+  "metadata": { "description": "Claude Code plugins for working with an Obsidian vault." },
+  "plugins": [
+    {
+      "name": "vault-kit",
+      "source": "./plugins/vault-kit",
+      "description": "Set up and verify the context tooling (rtk, codegraph, context-mode, graphify, meaning search) for an Obsidian vault used with Claude Code."
+    }
+  ]
+}
