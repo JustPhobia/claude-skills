@@ -132,6 +132,16 @@ function pluginRows(add, t, mcpList) {
   for (const w of duplicates(mcpList)) add('duplicate', 'WARN', w);
 }
 
+/** WARN-only rows for the practices the scaffold brings: a vault that chose differently still passes verify. */
+function vaultPracticeRows(add, v) {
+  const names = (dir) => { try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
+  const found = (re, depth = 3) => { const go = (d, n) => names(d).some((e) => (e.isFile() ? re.test(e.name) : n > 0 && !e.name.startsWith('.') && go(join(d, e.name), n - 1))); return go(v, depth); };
+  const row = (id, ok, what, fix) => add(id, ok ? 'PASS' : 'WARN', ok ? `${what} found` : `no ${what}`, ok ? '' : fix);
+  row('practice:router', ['CLAUDE.md', 'AGENTS.md'].some((f) => existsSync(join(v, f))), 'router CLAUDE.md', 'ask Claude to run the setup-vault skill on your vault');
+  row('practice:lessons', found(/lessons/i), 'lessons log', 'ask Claude to run the setup-vault skill on your vault');
+  row('practice:maps', found(/^(_map|_index)\.md$/i), 'folder maps (_Map.md)', 'ask Claude to run the setup-vault skill on your vault');
+}
+
 export function verify() {
   const t = tooling(); const rows = []; const add = (id, status, detail, fix = '') => rows.push({ id, status, detail, fix });
   pluginRows(add, t, sh('claude mcp list').out);
@@ -170,6 +180,7 @@ export function verify() {
     const v = cfg.vault ? expand(cfg.vault) : '';
     const ok = v && existsSync(join(v, '.obsidian'));
     add('vault', ok ? 'PASS' : 'FAIL', ok ? `${cfg.vault} has .obsidian/` : `${cfg.vault ?? '(none)'} has no .obsidian/`, ok ? '' : 'open the folder as a vault in Obsidian once');
+    if (v && existsSync(v)) vaultPracticeRows(add, v);
   }
   return rows;
 }
