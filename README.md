@@ -32,10 +32,10 @@ Works on **Linux** and **Windows 10/11**.
 ## Quick start
 
 1. Install the [requirements](#requirements) and open your vault folder in Obsidian once.
-2. In Claude Code, add the marketplace and install the plugin (`<owner>` is the GitHub account this repo lives under):
+2. In Claude Code, add the marketplace and install the plugin:
 
    ```
-   /plugin marketplace add <owner>/claude-skills
+   /plugin marketplace add JustPhobia/claude-skills
    /plugin install vault-kit@claude-skills
    ```
 
@@ -250,7 +250,7 @@ How the pieces connect: `tooling.json` is read by `check.mjs` (what to verify) a
 
 Invariants:
 
-- No personal data in any file: no home paths, names, handles, emails, client names. Use `~`, `$HOME`, placeholders and config values.
+- No personal data in any file: no home paths, names, handles, emails, client names. The one exception is the repo's own GitHub owner in the README install line. Use `~`, `$HOME`, placeholders and config values.
 - Pinned versions, checksums and download URLs live only in `tooling.json` (the PEP 723 header of `graphrag.py` pins its Python dependencies, and the model sha256 is also in `graphrag.py`).
 - `check.mjs` never writes anything.
 - `setup.mjs` changes nothing when run again on a finished setup.
@@ -270,7 +270,7 @@ Tests (run from the repo root; use a temp `HOME` for anything that writes):
 - `node plugins/vault-kit/scripts/setup.mjs plan`, and `HOME=<tmp> node plugins/vault-kit/scripts/setup.mjs apply install` twice; the second run must print only `ok` lines.
 - Plugin load: `HOME=<tmp> claude plugin marketplace add <repo path>`, `HOME=<tmp> claude plugin install vault-kit@claude-skills`, then `claude plugin list` and `claude mcp list` in that HOME show the plugin and `plugin:vault-kit:codegraph` / `plugin:vault-kit:context-mode` Connected. For hooks, `claude -p --debug-file <file> "x"` with that HOME logs `Registered 3 hooks` and each hook command.
 - Map build: write a config with `VAULT_KIT_CONFIG=<tmp config>`, then `uv run -q --script plugins/vault-kit/tools/build-maps.py --changed`, then a build with `--no-summarise`, then `graphrag.py ask <map> "<question>"`.
-- Leak check, must print nothing: grep the repo for home paths, the owner's names and handles, email addresses, client and business names (exclude `.git`).
+- Leak check, must print nothing apart from the README install line: grep the repo for home paths, the owner's names and handles, email addresses, client and business names (exclude `.git`).
 
 Adding a practice: add a `## N. id` entry to `practices.md` and a detector with the same id in `survey()` in `setup.mjs`; add any file it needs to `vault-template/`.
 
