@@ -1,0 +1,6 @@
+{
+  "name": "ado-tools",
+  "version": "0.1.0",
+  "description": "Work with Azure DevOps from Claude Code: a guided token and CLI setup, checklist items, work item descriptions and logged hours, through one small standard-library script.",
+  "author": { "name": "vault-kit contributors" }
+}

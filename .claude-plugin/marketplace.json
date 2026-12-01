@@ -1,12 +1,21 @@
 {
   "name": "claude-skills",
-  "owner": { "name": "vault-kit contributors" },
-  "metadata": { "description": "Claude Code plugins for working with an Obsidian vault." },
+  "owner": {
+    "name": "vault-kit contributors"
+  },
+  "metadata": {
+    "description": "Claude Code plugins for working with an Obsidian vault and Azure DevOps. Install only the ones you want."
+  },
   "plugins": [
     {
       "name": "vault-kit",
       "source": "./plugins/vault-kit",
       "description": "Set up and verify the context tooling (rtk, codegraph, context-mode, graphify, meaning search) for an Obsidian vault used with Claude Code."
+    },
+    {
+      "name": "ado-tools",
+      "source": "./plugins/ado-tools",
+      "description": "Azure DevOps from Claude Code: guided token and CLI setup, checklist items, work item descriptions and logged hours, through one standard-library script."
     }
   ]
 }

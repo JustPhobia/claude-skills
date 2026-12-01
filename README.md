@@ -1,6 +1,13 @@
 # claude-skills
 
-A [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) plugin marketplace with one plugin, **vault-kit**.
+A [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) plugin marketplace with two separate plugins. Install only the ones you want: a plugin is installed whole, so each one is kept small.
+
+| Plugin | For | Install |
+|---|---|---|
+| **vault-kit** | An Obsidian vault Claude can find its way around, with the context tooling (below). | `/plugin install vault-kit@claude-skills` |
+| **ado-tools** | Azure DevOps from Claude Code: guided token setup, checklist items, work item descriptions, hours. | `/plugin install ado-tools@claude-skills` |
+
+The rest of this page is about **vault-kit**. The other two are described [at the end of the skills section](#ado-tools).
 
 vault-kit turns an [Obsidian](https://obsidian.md) vault into a place where Claude Code can find its way around, make notes and work on code from the first session. Ask Claude to "set up vault-kit" and one skill does the whole job:
 
@@ -66,6 +73,19 @@ Your PATH also needs `~/.local/bin` (Windows: `%USERPROFILE%\.local\bin` and `%U
 | **verify-tooling** | "verify tooling", "check my Claude setup" | A health check. PASS, WARN or FAIL for the plugin, hooks, servers, every requirement and the vault basics. Changes nothing. |
 | **vault-change** | used by Claude for any note edit longer than one line | Drafts changes outside the vault, shows one diff, applies after you approve, refuses if a file changed in the meantime, and commits only the named files. |
 | **session-handover** | "wrap up", "handover" | Ends a session so the next one can pick up cold: records decisions and lessons, updates the project's "Start here" block, refreshes the current-state note, commits locally and prints the line that resumes. |
+
+### ado-tools
+
+**ado-tools** (four skills and one script, `scripts/ado.py`, standard library only, Python 3.9 or newer):
+
+| Skill | Say | What it does |
+|---|---|---|
+| **setup-ado-connection** | "set up Azure DevOps" | Walks you through creating a personal access token with the least scopes, keeping it in the `ADO_PAT` environment variable (never in a chat or note), the optional Azure CLI, and a three-call check. |
+| **ado-checklist** | "add a checklist item to 1234" | Adds to, and lists, the Checklist items (the "Work Item Checklist" extension by mohitbagra). |
+| **ado-description** | "write the description for 1234" | Drafts an outline, confirms it, and writes HTML, because the field stores HTML. |
+| **ado-log-work-hours** | "log 90 minutes on 1234" | Adds to Completed Work and takes the hours off Remaining Work, with an optional history note. Built-in fields only, not time-tracking extensions. |
+
+Every write is a dry run until `--apply`, and the skills ask you first. `python3 plugins/ado-tools/scripts/ado.py selftest` checks the script offline against a mock server.
 
 ## What a new vault looks like
 
@@ -149,7 +169,7 @@ Each practice has a version. When a new plugin version adds or improves a practi
 | [codegraph](https://github.com/colbymchenry/codegraph) | 1.6.4 | Indexes a code repo so Claude gets a function's source, callers and blast radius in one call. |
 | [context-mode](https://github.com/mksglu/context-mode) | 2.2.4 | Runs big data jobs in a sandbox and returns only the answer, keeping large output out of the chat. |
 | [graphify](https://github.com/Graphify-Labs/graphify) | 0.9.121 | Builds a map of a repo plus the vault notes about it. |
-| graphrag (ships in the plugin) | | Answers "where does X happen" by meaning over those maps, fully local, using the [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) model. |
+| graphrag (ships in the plugin) | | Answers "where does X happen" by meaning over those maps, fully local, using the int8 [mdbr-leaf-ir](https://huggingface.co/MongoDB/mdbr-leaf-ir) embedding model (23MB). `graphrag.py ask --rerank` adds an optional [ms-marco-MiniLM-L6-v2](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) reranker (23MB, about 1.5 s more per question, never run by the prompt hook). |
 | Python 3.14 (via uv) | 3.14 | Runs the plugin's Python tools. |
 
 The plugin itself provides:
@@ -198,7 +218,7 @@ Add `--platform win32` to `plan`, `survey` or `check.mjs --dry` to see the Windo
   "maps": { "<name>": { "repo": "~/path/to/repo", "notes": ["<vault-relative folder>"] } } }
 ```
 
-Maps are built in `maps_dir`; nothing is written inside your repos. Tools go to `~/.local/bin` and the model to `~/.local/share/bge-small-en-v1.5/`. Your folder names live in `<vault>/.vault-kit/conventions.json`.
+Maps are built in `maps_dir`; nothing is written inside your repos. Tools go to `~/.local/bin` and the two models to `~/.local/share/mdbr-leaf-ir-int8/` and `~/.local/share/ms-marco-minilm-l6-int8/`. Your folder names live in `<vault>/.vault-kit/conventions.json`.
 
 ## Windows notes
 
@@ -274,7 +294,7 @@ Tests (run from the repo root; use a temp `HOME` for anything that writes):
 
 Adding a practice: add a `## N. id` entry to `practices.md` and a detector with the same id in `survey()` in `setup.mjs`; add any file it needs to `vault-template/`.
 
-Bumping a pinned version: change `version` and `check` in the `tooling.json` entry; for `rtk`, also the release URL, `checksums` URL and the asset names; for `bge-model`, the commit in both URLs and both sha256 values (and `MODEL_SHA` in `graphrag.py`); for graphify, the `install` command. Then run `check.mjs`, and `apply install` in a temp HOME.
+Bumping a pinned version: change `version` and `check` in the `tooling.json` entry; for `rtk`, also the release URL, `checksums` URL and the asset names; for `embed-model` and `rerank-model`, the commit in every URL and every sha256 value (and the matching `EMBED_FILES` or `RERANK_FILES` in `graphrag.py`; a new embedding model also needs a new `MODEL_ID` and `EMBED_DIM`, which makes every map embed again); for graphify, the `install` command. Then run `check.mjs`, and `apply install` in a temp HOME.
 
 </details>
 
