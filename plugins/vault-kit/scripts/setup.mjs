@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // vault-kit setup. Steps: install, vault, scaffold, git, guard, schedule, undo, repo-pointer, verify. (Hooks and MCP servers ship inside the plugin; nothing edits settings.json.)
 //   node setup.mjs survey --vault <path>  read-only JSON: what the vault already has (never writes)
+//   node setup.mjs preflight              HEAD requests to every host `install` downloads from; downloads nothing, exits 1 if one is unreachable
 //   node setup.mjs plan [step]            print every action; changes nothing
 //   node setup.mjs apply <step> [options] do one step; running it again changes nothing once it is done
 //   options for `vault`: --vault <path>  --maps-dir <path>  --map <name>=<repo>[:<notes folder>,...] (repeatable)
@@ -50,6 +51,29 @@ async function download(url) {
   const r = await fetch(url, { redirect: 'follow' });
   if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
   return Buffer.from(await r.arrayBuffer());
+}
+
+/** Which hosts `install` will talk to, and why. A host counts as reachable on any HTTP answer; only a network failure is a block. */
+function installHosts() {
+  const hosts = new Map(); const add = (h, id) => hosts.set(h, [...(hosts.get(h) ?? []), id]);
+  for (const e of installable().filter((x) => !done(x))) {
+    for (const u of [e.download?.url, e.download?.checksums, ...(e.download?.files ?? []).map((f) => f.url)]) if (u) add(new URL(u.replace('{asset}', 'x')).host, e.id);
+    if (e.kind === 'npm') add('registry.npmjs.org', e.id);
+    if (e.kind === 'uv-tool') add('pypi.org', e.id);
+    if (e.kind === 'uv-python') add('github.com', e.id);  // uv fetches Python builds from GitHub releases
+  }
+  return hosts;
+}
+
+async function preflight() {
+  say('STEP preflight (nothing is downloaded)');
+  const hosts = installHosts(); let blocked = 0;
+  if (!hosts.size) return say('  nothing left to install: no network needed');
+  for (const [host, ids] of hosts) {
+    try { const r = await fetch(`https://${host}/`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8000) }); say(`  ok       ${host} (HTTP ${r.status}; needed for ${[...new Set(ids)].join(', ')})`); }
+    catch (err) { blocked++; say(`  BLOCKED  ${host} (${err.cause?.code ?? err.name}; needed for ${[...new Set(ids)].join(', ')})`); }
+  }
+  if (blocked) { say('Fix the connection before going on: check the network, a firewall or VPN, and behind a proxy set NODE_USE_ENV_PROXY=1 and HTTPS_PROXY. Model files are also served from a Hugging Face CDN host that this check cannot name.'); process.exit(1); }
 }
 
 async function installRtk(e) {
@@ -107,7 +131,7 @@ async function applyInstall() {
     if (done(e)) { say(`ok       ${e.id}`); } else {
       say(`install  ${e.id}`);
       if (e.id === 'rtk') await installRtk(e);
-      else if (e.id === 'bge-model') await installModel(e);
+      else if (e.kind === 'model') await installModel(e);
       else for (const a of installArgvs(e)) { const r = run(a[0], a.slice(1)); say(`  $ ${a.join(' ')}`); if (!r.ok) die(r.out); }
     }
     if (e.id === 'graphify') ensureGraphifySkill();
@@ -125,7 +149,7 @@ function planInstall() {
     if (done(e)) { say(`  skip     ${e.id} (already done)`); continue; }
     say(`  install  ${e.id}`);
     if (e.id === 'rtk') say(`           download ${e.download.assets[platformKey] ?? '(none for this platform)'} from the v${e.version} release, check sha256 against checksums.txt, copy to ${BIN}`);
-    else if (e.id === 'bge-model') for (const f of e.download.files) say(`           download ${f.name} at the pinned commit, require sha256 ${f.sha256.slice(0, 12)}..., into ${expand(e.download.dir)}`);
+    else if (e.kind === 'model') for (const f of e.download.files) say(`           download ${f.name} at the pinned commit, require sha256 ${f.sha256.slice(0, 12)}..., into ${expand(e.download.dir)}`);
     else for (const a of installArgvs(e)) say(`           $ ${a.join(' ')}`);
   }
   say(`  then     run \`graphify --version\` once and make sure ${entry('graphify').skill.line} is in ${entry('graphify').skill.path}`);
@@ -578,7 +602,8 @@ function applySchedule(o) {
 
 // ---------- main ----------
 const [cmd, step, ...rest] = process.argv.slice(2);
-if (cmd === 'survey') {
+if (cmd === 'preflight') await preflight();
+else if (cmd === 'survey') {
   console.log(JSON.stringify(survey(parseArgs([step, ...rest].filter(Boolean))), null, 2));
 } else if (cmd === 'plan' && !APPLY_ONLY.includes(step)) {
   const todo = step && STEPS.includes(step) ? [step] : STEPS;
@@ -608,4 +633,4 @@ if (cmd === 'survey') {
   else if (step === 'guard') applyGuard(parseArgs(rest));
   else if (step === 'schedule') applySchedule(parseArgs(rest));
   else process.exit(execInherit(process.execPath, [pluginFile('scripts', 'check.mjs')]));
-} else die('usage: setup.mjs survey --vault <path> | plan [step] | apply <install|vault|scaffold|git|guard|schedule|undo|repo-pointer|conventions|verify> [options]');
+} else die('usage: setup.mjs survey --vault <path> | preflight | plan [step] | apply <install|vault|scaffold|git|guard|schedule|undo|repo-pointer|conventions|verify> [options]');

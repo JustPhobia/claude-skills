@@ -9,21 +9,25 @@
     graphrag.py summarise <map>        name and summarise each community (only new or changed ones) and write the
                                        names back into the map's graph.json and .graphify_labels.json
     graphrag.py ask [<map>] "question" closest code, notes and areas, each code hit with callers, callees and notes;
-                                       without <map>, the map whose repo contains the current directory
+                                       without <map>, the map whose repo contains the current directory.
+                                       Add --rerank to reorder the top 20 code and note hits with a small cross-encoder
+                                       (about 1.5 s more on a CPU; the prompt hook never uses it)
     graphrag.py hook                   UserPromptSubmit hook (~/.claude/settings.json): runs `ask` on the prompt
     graphrag.py doctor <map>           count what is still wrong with the map (unnamed or unclear communities, isolated
                                        nodes, notes not linked to code); writes graphrag/health.json and prints one line
     graphrag.py brief [<map>]          write and print the map card graph-brief.md (areas and hub symbols, under 4000 bytes)
     graphrag.py session                SessionStart hook: prints the map card of the repo the session starts in
-    graphrag.py selftest               check the HTML text extraction, the summary cache and the local-model call
+    graphrag.py selftest               check the HTML text extraction, the summary cache, the local-model call, the rerank blend and the model checks
 
 Maps live under `maps_dir` from the vault-kit config (~/.config/vault-kit/config.json, or $VAULT_KIT_CONFIG; on
 Windows %APPDATA%\\vault-kit\\config.json); <map> is a map name from that file. A map with no `repo` (notes only) works too.
 `summarise` uses the local model at $GRAPHRAG_LLM_URL (OpenAI-style chat completions) when that is set, else Haiku.
 `build-maps.py` runs `index` after each rebuild. Run with `uv run --script`, which builds the pinned dependencies
 in the header on Python 3.14.
-Model: BAAI/bge-small-en-v1.5 ONNX from BAAI's own repo at commit 5c38ec7 (2024-02-22), in
-~/.local/share/bge-small-en-v1.5; its sha256 is checked on every load. Everything runs locally.
+Models, both int8 ONNX at pinned commits, every file's sha256 checked on every load, everything local:
+  embedding  MongoDB/mdbr-leaf-ir (Apache-2.0, 23M parameters, 768-dim) in ~/.local/share/mdbr-leaf-ir-int8
+  reranking  cross-encoder/ms-marco-MiniLM-L6-v2 (Apache-2.0, 22M) in ~/.local/share/ms-marco-minilm-l6-int8
+The vectors are stored with the embedding model's id; a map indexed with another model is embedded again in full.
 """
 import datetime, hashlib, json, os, re, subprocess, sys, threading, urllib.request
 from collections import Counter
@@ -32,8 +36,22 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import numpy as np, onnxruntime as ort
 from tokenizers import Tokenizer
 
-MODEL_DIR = os.path.expanduser("~/.local/share/bge-small-en-v1.5")
-MODEL_SHA = "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35"
+# Pins must match tooling.json (the setup script downloads exactly these files).
+MODEL_ID = "mdbr-leaf-ir-int8"  # stored beside the vectors: a different id means every item is embedded again
+EMBED_DIM = 768
+EMBED_DIR = os.path.expanduser("~/.local/share/mdbr-leaf-ir-int8")
+EMBED_FILES = {
+    "model_quantized.onnx": "8c08cb4ecc00bad721b117a85738c537ceb9b85b3eedc52d9c6906fddaa55718",
+    "model_quantized.onnx_data": "e77ea96a124230e23e5bac8e26c3ffe5410154973d8635673fa0220b06c13f8b",
+    "tokenizer.json": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
+    "dense.safetensors": "b3e7c0e1ef65e39a5ef1ca3bc5e4aef5feafb6e204bd161503145ed062f12c69",
+}
+RERANK_DIR = os.path.expanduser("~/.local/share/ms-marco-minilm-l6-int8")
+RERANK_FILES = {
+    "model_qint8_avx512.onnx": "3573b6b9593cb2f75987a31815d409ca3dd8808629118fd20451bb1a5d90cec7",
+    "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+}
+RERANK_TOP, RERANK_TOKENS = 20, 384
 
 
 def config_path():
@@ -54,7 +72,7 @@ def maps_dir():
 MAPS = maps_dir()
 NO_CONFIG = f"graphrag: no vault-kit config at {config_path()}; run the setup-vault skill (or `node scripts/setup.mjs apply vault`) to create it"
 QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
-SNIPPET_LINES, MAX_TOKENS, CHUNK_CHARS = 18, 256, 900
+SNIPPET_LINES, MAX_TOKENS, CHUNK_CHARS = 18, 512, 900
 STOP = set("a an and are as at be by do does for from how i in is it of on or the to we what when where which who why with".split())
 LINKS = {"calls", "references"}  # edges shown as neighbours; imports and contains are file structure
 SMALL, MEMBERS = 2, 40  # communities under SMALL members (a single node) keep that node's name; names sent per community
@@ -63,30 +81,100 @@ BRIEF_BYTES = 4000  # the map card must stay this small: sessions read it at sta
 BATCH, LOCAL_BATCH = 25, 10  # communities per call: Haiku; the small local model (32K context)
 
 
+def verified(folder, files):
+    """Every pinned file in the folder must match its sha256 before anything is loaded."""
+    for name, want in files.items():
+        try:
+            with open(os.path.join(folder, name), "rb") as f:
+                got = hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            sys.exit(f"{name} is missing from {folder}: run `node scripts/setup.mjs apply install`")
+        if got != want:
+            sys.exit(f"{name} hash mismatch: refusing to load")
+
+
+def read_safetensors(path):
+    """The float32 tensors of a small .safetensors file, by name."""
+    raw = open(path, "rb").read()
+    n = int.from_bytes(raw[:8], "little")
+    out = {}
+    for key, v in json.loads(raw[8:8 + n]).items():
+        if key != "__metadata__":
+            assert v["dtype"] == "F32", f"{key}: only float32 is read"
+            out[key] = np.frombuffer(raw, dtype=np.float32, count=int(np.prod(v["shape"])),
+                                     offset=8 + n + v["data_offsets"][0]).reshape(v["shape"])
+    return out
+
+
+def session(folder, name):
+    return ort.InferenceSession(os.path.join(folder, name), providers=["CPUExecutionProvider"])
+
+
 def load_model():
-    path = os.path.join(MODEL_DIR, "model.onnx")
-    with open(path, "rb") as f:
-        if hashlib.sha256(f.read()).hexdigest() != MODEL_SHA:
-            sys.exit("model.onnx hash mismatch: refusing to load")
-    tok = Tokenizer.from_file(os.path.join(MODEL_DIR, "tokenizer.json"))
+    verified(EMBED_DIR, EMBED_FILES)
+    tok = Tokenizer.from_file(os.path.join(EMBED_DIR, "tokenizer.json"))
     tok.enable_truncation(MAX_TOKENS)
     tok.enable_padding()
-    return tok, ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+    dense = read_safetensors(os.path.join(EMBED_DIR, "dense.safetensors")).values()  # the model's last layer, 384 -> 768
+    weight, bias = (next(a for a in dense if a.ndim == n) for n in (2, 1))
+    return tok, session(EMBED_DIR, "model_quantized.onnx"), weight, bias
 
 
 def embed(model, texts, batch=32):
-    tok, sess = model
+    tok, sess, weight, bias = model
+    wants = {i.name for i in sess.get_inputs()}
     # Similar lengths share a batch, so little time goes on padding.
     order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
-    out = np.zeros((len(texts), 384), dtype=np.float32)
+    out = np.zeros((len(texts), weight.shape[0]), dtype=np.float32)
     for i in range(0, len(order), batch):
         idx = order[i:i + batch]
         enc = tok.encode_batch([texts[j] for j in idx])
         ids = np.array([e.ids for e in enc], dtype=np.int64)
         mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
-        cls = sess.run(None, {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)})[0][:, 0]
-        out[idx] = cls / np.linalg.norm(cls, axis=1, keepdims=True)
+        feed = {"input_ids": ids, "attention_mask": mask}
+        if "token_type_ids" in wants:
+            feed["token_type_ids"] = np.zeros_like(ids)
+        hidden = sess.run(None, feed)[0]
+        pooled = (hidden * mask[..., None]).sum(1) / mask.sum(1, keepdims=True)  # mean over the real tokens
+        vec = pooled @ weight.T + bias
+        out[idx] = vec / np.linalg.norm(vec, axis=1, keepdims=True)
     return out
+
+
+def load_reranker():
+    verified(RERANK_DIR, RERANK_FILES)
+    tok = Tokenizer.from_file(os.path.join(RERANK_DIR, "tokenizer.json"))
+    tok.enable_truncation(RERANK_TOKENS)
+    tok.enable_padding()
+    return tok, session(RERANK_DIR, "model_qint8_avx512.onnx")
+
+
+def rerank_scores(reranker, question, texts, batch=10):
+    """One relevance score per text from the cross-encoder; higher is closer to the question."""
+    tok, sess = reranker
+    wants = {i.name for i in sess.get_inputs()}
+    out = []
+    for i in range(0, len(texts), batch):
+        enc = tok.encode_batch([(question, t) for t in texts[i:i + batch]])
+        feed = {"input_ids": np.array([e.ids for e in enc], dtype=np.int64),
+                "attention_mask": np.array([e.attention_mask for e in enc], dtype=np.int64)}
+        if "token_type_ids" in wants:
+            feed["token_type_ids"] = np.array([e.type_ids for e in enc], dtype=np.int64)
+        out.extend(sess.run(None, feed)[0].reshape(-1).tolist())
+    return np.array(out, dtype=np.float32)
+
+
+def blend(scores):
+    """Positions best first: the rerank scores fused (reciprocal rank) with the order the items came in. On a
+    100-question test the blend gained about +0.02 MRR (interval above zero); the rerank order alone did not."""
+    return list(np.argsort(-fused(scores, -np.arange(len(scores), dtype=np.float32))))
+
+
+def reranked(reranker, question, idx, meta):
+    """The first RERANK_TOP of idx reordered by the blend; the rest follow unchanged."""
+    head = list(idx[:RERANK_TOP])
+    scores = rerank_scores(reranker, question, [meta[i][3] for i in head])
+    return [head[j] for j in blend(scores)] + list(idx[RERANK_TOP:])
 
 
 def words(name):
@@ -226,11 +314,15 @@ def index(name, repo=None):
     old = {}
     if os.path.exists(f"{out_dir}/vectors.npz"):
         z = np.load(f"{out_dir}/vectors.npz")
-        old = dict(zip(z["keys"], z["vectors"]))
+        if same_model(z):
+            old = dict(zip(z["keys"], z["vectors"]))
+        else:
+            print(f"{name}: indexed with another embedding model; embedding everything again")
     new = [i for i, k in enumerate(keys) if k not in old]
-    vecs = embed(load_model(), [its[i][1] for i in new]) if new else np.zeros((0, 384), np.float32)
+    vecs = embed(load_model(), [its[i][1] for i in new]) if new else np.zeros((0, EMBED_DIM), np.float32)
     old.update({keys[i]: v for i, v in zip(new, vecs)})
-    np.savez(f"{out_dir}/vectors.npz", keys=np.array(keys), vectors=np.array([old[k] for k in keys], dtype=np.float32))
+    np.savez(f"{out_dir}/vectors.npz", keys=np.array(keys), model=np.array(MODEL_ID),
+             vectors=np.array([old[k] for k in keys], dtype=np.float32).reshape(len(keys), EMBED_DIM))
     by_name = {ms[0].get("community_name"): read_summaries(name).get(member_hash(ms), {}).get("summary", "")
                for ms in communities(g).values()}
     json.dump([[w, s, preview(w, t, k, by_name), t, k] for _, t, w, s, k in its], open(f"{out_dir}/items.json", "w"))
@@ -257,6 +349,12 @@ def map_for_cwd(cwd=None):
     sys.exit("graphrag: no map for this folder; use CodeGraph or grep instead")
 
 
+def rerank_hint(name):
+    """The exact command to run when the hits look off; first in the hook output so a size cut never drops it."""
+    return (f'If these hits look off, reorder them with the cross-encoder (about 1.5 s): '
+            f'uv run -q --script "{os.path.abspath(__file__)}" ask {name} "<the question>" --rerank')
+
+
 def prompt_hook():
     """UserPromptSubmit hook: in a mapped repo, put the search result for the prompt in front of Claude.
     Silent (exit 0, no output) outside mapped repos, for slash commands and for prompts under 4 words."""
@@ -270,6 +368,7 @@ def prompt_hook():
         return
     print(f'<graphrag_context note="Meaning search over the Graphify map for this prompt. Read or CodeGraph these '
           f'symbols before any broad grep; ignore if off-topic. Lines are from the last map rebuild.">')
+    print(rerank_hint(name))
     ask(name, prompt[:500])
     print("</graphrag_context>")
 
@@ -324,9 +423,17 @@ def fused(*score_lists, k=60):
     return total
 
 
+def same_model(z):
+    """True when a loaded vectors.npz was made by the embedding model in use."""
+    return "model" in z.files and str(z["model"]) == MODEL_ID
+
+
 def load_index(name):
     out_dir = f"{MAPS}/{name}/graphrag"
-    return np.load(f"{out_dir}/vectors.npz")["vectors"], json.load(open(f"{out_dir}/items.json"))
+    z = np.load(f"{out_dir}/vectors.npz")
+    if not same_model(z):
+        sys.exit(f"graphrag: map {name} was indexed with another embedding model; run `build-maps.py --force` once to embed it again")
+    return z["vectors"], json.load(open(f"{out_dir}/items.json"))
 
 
 def rank(meaning, question, meta, kinds):
@@ -337,14 +444,18 @@ def rank(meaning, question, meta, kinds):
     return idx[order], scores[order]
 
 
-def ask(name, question, k_code=5, k_notes=3):
+def ask(name, question, k_code=5, k_notes=3, rerank=False):
     vectors, meta = load_index(name)
     qvec = embed(load_model(), [QUERY_PREFIX + question])[0]
     meaning = vectors @ qvec
     # Code and notes are ranked apart: prose notes otherwise outscore code on everyday wording.
     order, _ = rank(meaning, question, meta, ("code", "note", "page"))
     by_kind = lambda kind: [i for i in order if meta[i][4] == kind]
-    code_hits, note_hits, page_hits = by_kind("code")[:k_code], by_kind("note")[:k_notes], by_kind("page")[:3]
+    code_all, note_all = by_kind("code"), by_kind("note")
+    if rerank:  # pages and areas keep the meaning order: only code and notes are long enough lists to gain
+        reranker = load_reranker()
+        code_all, note_all = (reranked(reranker, question, hits, meta) for hits in (code_all, note_all))
+    code_hits, note_hits, page_hits = code_all[:k_code], note_all[:k_notes], by_kind("page")[:3]
     nodes, near = neighbours(json.load(open(f"{MAPS}/{name}/graphify-out/graph.json")))
     seeds = []  # code hits first, then code that the closest notes and pages name
     for i in code_hits + note_hits + page_hits:
@@ -696,6 +807,31 @@ def selftest():
     finally:
         server.shutdown()
         del os.environ["GRAPHRAG_LLM_URL"]
+    # The rerank blend: one strong cross-encoder pick climbs, a flat score keeps the original order.
+    assert blend(np.zeros(20, dtype=np.float32))[:3] == [0, 1, 2], "equal rerank scores keep the order the items came in"
+    strong = np.zeros(20, dtype=np.float32)
+    strong[7] = 9.0
+    order = blend(strong)
+    assert order.index(7) < 7 and order[0] == 0, order  # a lone cross-encoder pick climbs, but the old top hit stays first
+    hint = rerank_hint("mymap")
+    assert hint.endswith('ask mymap "<the question>" --rerank') and os.path.isabs(hint.split('"')[1]) and "graphrag.py" in hint, hint
+    # Pinned files: a wrong hash refuses to load; a float32 .safetensors file reads back; vectors know their model.
+    with tempfile.TemporaryDirectory() as tmp:
+        open(f"{tmp}/a.bin", "wb").write(b"abc")
+        verified(tmp, {"a.bin": hashlib.sha256(b"abc").hexdigest()})
+        for bad in ({"a.bin": "0" * 64}, {"missing.bin": "0" * 64}):
+            try:
+                verified(tmp, bad)
+            except SystemExit:
+                continue
+            raise AssertionError("a wrong or missing pinned file must stop the load")
+        head = json.dumps({"w": {"dtype": "F32", "shape": [2, 2], "data_offsets": [0, 16]}}).encode()
+        open(f"{tmp}/t.safetensors", "wb").write(len(head).to_bytes(8, "little") + head + np.arange(4, dtype=np.float32).tobytes())
+        assert read_safetensors(f"{tmp}/t.safetensors")["w"].tolist() == [[0, 1], [2, 3]]
+        np.savez(f"{tmp}/v.npz", keys=np.array(["k"]), vectors=np.zeros((1, 2), np.float32))
+        assert not same_model(np.load(f"{tmp}/v.npz")), "vectors with no model id must be embedded again"
+        np.savez(f"{tmp}/v.npz", keys=np.array(["k"]), model=np.array(MODEL_ID), vectors=np.zeros((1, 2), np.float32))
+        assert same_model(np.load(f"{tmp}/v.npz"))
     print("selftest ok")
 
 
@@ -704,12 +840,16 @@ if __name__ == "__main__":
         sys.exit(0)  # hooks stay silent until the config exists
     if not MAPS and sys.argv[1:] != ["selftest"]:
         sys.exit(NO_CONFIG)
+    rerank = "--rerank" in sys.argv
+    sys.argv = [a for a in sys.argv if a != "--rerank"]
+    if rerank and sys.argv[1:2] != ["ask"]:
+        sys.exit("graphrag: --rerank only goes with ask")
     if len(sys.argv) in (3, 4) and sys.argv[1] == "index":
         index(*sys.argv[2:])
     elif len(sys.argv) == 4 and sys.argv[1] == "ask":
-        ask(sys.argv[2], sys.argv[3])
+        ask(sys.argv[2], sys.argv[3], rerank=rerank)
     elif len(sys.argv) == 3 and sys.argv[1] == "ask":
-        ask(map_for_cwd(), sys.argv[2])
+        ask(map_for_cwd(), sys.argv[2], rerank=rerank)
     elif len(sys.argv) == 3 and sys.argv[1] == "summarise":
         summarise(sys.argv[2])
     elif sys.argv[1:] == ["selftest"]:

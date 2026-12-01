@@ -137,11 +137,11 @@
       "why": "Builds the code and notes graph the meaning search reads."
     },
     {
-      "id": "bge-model",
+      "id": "embed-model",
       "kind": "model",
-      "version": "BAAI/bge-small-en-v1.5@5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+      "version": "MongoDB/mdbr-leaf-ir@4262131b32c3182bd06e67e92ae69d7bd66e0c5c (int8)",
       "check": {
-        "path": "~/.local/share/bge-small-en-v1.5/model.onnx"
+        "path": "~/.local/share/mdbr-leaf-ir-int8/model_quantized.onnx"
       },
       "install": {
         "all": [
@@ -149,21 +149,62 @@
         ]
       },
       "download": {
-        "dir": "~/.local/share/bge-small-en-v1.5",
+        "dir": "~/.local/share/mdbr-leaf-ir-int8",
         "files": [
           {
-            "name": "model.onnx",
-            "url": "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/onnx/model.onnx",
-            "sha256": "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35"
+            "name": "model_quantized.onnx",
+            "url": "https://huggingface.co/MongoDB/mdbr-leaf-ir/resolve/4262131b32c3182bd06e67e92ae69d7bd66e0c5c/onnx/model_quantized.onnx",
+            "sha256": "8c08cb4ecc00bad721b117a85738c537ceb9b85b3eedc52d9c6906fddaa55718"
+          },
+          {
+            "name": "model_quantized.onnx_data",
+            "url": "https://huggingface.co/MongoDB/mdbr-leaf-ir/resolve/4262131b32c3182bd06e67e92ae69d7bd66e0c5c/onnx/model_quantized.onnx_data",
+            "sha256": "e77ea96a124230e23e5bac8e26c3ffe5410154973d8635673fa0220b06c13f8b"
           },
           {
             "name": "tokenizer.json",
-            "url": "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/tokenizer.json",
+            "url": "https://huggingface.co/MongoDB/mdbr-leaf-ir/resolve/4262131b32c3182bd06e67e92ae69d7bd66e0c5c/tokenizer.json",
+            "sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
+          },
+          {
+            "name": "dense.safetensors",
+            "url": "https://huggingface.co/MongoDB/mdbr-leaf-ir/resolve/4262131b32c3182bd06e67e92ae69d7bd66e0c5c/2_Dense/model.safetensors",
+            "sha256": "b3e7c0e1ef65e39a5ef1ca3bc5e4aef5feafb6e204bd161503145ed062f12c69"
+          }
+        ]
+      },
+      "note": "Apache-2.0, 23M parameters, 23MB int8 on disk, 768-dim vectors. On a 100-question test it matched bge-small-en-v1.5 (the previous model, 133MB) at a sixth of the disk; fp32 scored slightly higher but was not proven better. The ONNX data file must sit beside the .onnx file, so the folder is flat.",
+      "why": "The local embedding model behind graphrag; every file's hash is checked on every load."
+    },
+    {
+      "id": "rerank-model",
+      "kind": "model",
+      "version": "cross-encoder/ms-marco-MiniLM-L6-v2@233902d25c440f23af6f7d6e94d2946bac0bee0a (int8)",
+      "check": {
+        "path": "~/.local/share/ms-marco-minilm-l6-int8/model_qint8_avx512.onnx"
+      },
+      "install": {
+        "all": [
+          "@download"
+        ]
+      },
+      "download": {
+        "dir": "~/.local/share/ms-marco-minilm-l6-int8",
+        "files": [
+          {
+            "name": "model_qint8_avx512.onnx",
+            "url": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/onnx/model_qint8_avx512.onnx",
+            "sha256": "3573b6b9593cb2f75987a31815d409ca3dd8808629118fd20451bb1a5d90cec7"
+          },
+          {
+            "name": "tokenizer.json",
+            "url": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2/resolve/233902d25c440f23af6f7d6e94d2946bac0bee0a/tokenizer.json",
             "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
           }
         ]
       },
-      "why": "The local embedding model behind graphrag; its hash is checked on every load."
+      "note": "Apache-2.0, 22M parameters, 23MB int8. Used only by `graphrag.py ask --rerank` (about 0.8 s per query, CPU), never by the prompt hook. Blended with the original order it added about +0.02 MRR on a 100-question test (95% interval above zero).",
+      "why": "Reorders the top 20 hits of a meaning search; off unless asked for."
     },
     {
       "id": "mcp-codegraph",

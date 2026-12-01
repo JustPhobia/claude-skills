@@ -63,7 +63,7 @@ The checklist the `setup-vault` skill uses on an existing vault. Each practice h
 - **What:** A log of corrections, newest first, one line each ending with **Next time:**.
 - **Why:** The same mistake is not made twice; the first 40 lines are cheap to read at session start.
 - **Detect:** A note whose name contains `lessons`.
-- **Smallest addition:** Create `Lessons.md` with the format header and no entries.
+- **Smallest addition:** Create `Lessons.md` from the template: the format header, a short "How to use this log" section and no entries.
 
 ## 8. claude-notes
 - **Version:** 1

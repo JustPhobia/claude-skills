@@ -173,7 +173,7 @@ export function verify() {
     if (e.kind === 'model') {
       const dir = expand(e.download.dir);
       const bad = e.download.files.filter((f) => !existsSync(join(dir, f.name)) || sha256(join(dir, f.name)) !== f.sha256).map((f) => f.name);
-      add(e.id, bad.length ? 'FAIL' : 'PASS', bad.length ? `missing or wrong sha256: ${bad.join(', ')}` : 'model.onnx and tokenizer.json sha256 match', bad.length ? 'node scripts/setup.mjs apply install' : '');
+      add(e.id, bad.length ? 'FAIL' : 'PASS', bad.length ? `missing or wrong sha256: ${bad.join(', ')}` : `${e.download.files.length} files, sha256 match`, bad.length ? 'node scripts/setup.mjs apply install' : '');
     } else {
       const r = versionRow(e);
       add(e.id, r.status, r.detail, r.fix);
