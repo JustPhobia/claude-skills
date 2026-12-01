@@ -43,7 +43,9 @@ Works on **Linux** and **Windows 10/11**.
 
    ```
    /plugin marketplace add JustPhobia/claude-skills
+   #For sett
    /plugin install vault-kit@claude-skills
+   /plugin install ado-tools@claude-skills
    ```
 
 3. Say **"set up vault-kit"**, answer the short interview and approve each step.
