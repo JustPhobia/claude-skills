@@ -75,6 +75,38 @@ Your PATH also needs `~/.local/bin` (Windows: `%USERPROFILE%\.local\bin` and `%U
 | **verify-tooling** | "verify tooling", "check my Claude setup" | A health check. PASS, WARN or FAIL for the plugin, hooks, servers, every requirement and the vault basics. Changes nothing. |
 | **vault-change** | used by Claude for any note edit longer than one line | Drafts changes outside the vault, shows one diff, applies after you approve, refuses if a file changed in the meantime, and commits only the named files. |
 | **session-handover** | "wrap up", "handover" | Ends a session so the next one can pick up cold: records decisions and lessons, updates the project's "Start here" block, refreshes the current-state note, commits locally and prints the line that resumes. |
+| **delegate-work** | "delegate this", "use agents" | Routes each job to a cheap runner, a builder or the orchestrator, gives a brief template (row ID, pack, branch, hard rules, no credentials) and requires the orchestrator to verify output itself, including re-running a scenario green twice. |
+
+### Using delegate-work
+
+Use it on any vault, with or without the rest of vault-kit. It reads the vault's own delegation rules and agents first, so it fits each vault.
+
+**Install (first time).** In Claude Code:
+
+```
+/plugin marketplace add JustPhobia/claude-skills
+/plugin install vault-kit@claude-skills
+```
+
+Setup (`setup-vault`) is optional. `delegate-work` works without it.
+
+**Update (you already have vault-kit).** In Claude Code:
+
+```
+/plugin marketplace update claude-skills
+/plugin update vault-kit@claude-skills
+/reload-plugins
+```
+
+If `/reload-plugins` is not available in your version, quit and reopen Claude Code. From a terminal, the same update is `claude plugin marketplace update claude-skills` then `claude plugin update vault-kit@claude-skills`, followed by a restart. Check you have it: `/plugin` should list vault-kit at 0.5.0 or newer, and `/delegate-work` appears among the skills.
+
+**Run it.** Ask in plain words, or call the skill:
+
+```
+/vault-kit:delegate-work
+```
+
+Typical prompts: "delegate this", "use agents for this", "split this up and verify it". Claude finds your vault's rules and agents, routes each job, writes a brief and checks the result before saying it is done.
 
 ### ado-tools
 
@@ -258,7 +290,7 @@ File map:
 - `plugins/vault-kit/scripts/setup.mjs`: `survey`, `plan`, and steps `install`, `vault`, `scaffold`, `git`, `guard`, `schedule`, `verify`, plus the apply-only `undo`, `repo-pointer` and `conventions`.
 - `plugins/vault-kit/skills/setup-vault/SKILL.md`: the one entry point (orient, branch new or existing, interview, tooling, git, verify). It calls the scripts.
 - `plugins/vault-kit/skills/verify-tooling/SKILL.md`: runs `check.mjs`.
-- `plugins/vault-kit/skills/vault-change/SKILL.md`, `skills/session-handover/SKILL.md`: generic vault workflows; instructions only, no scripts.
+- `plugins/vault-kit/skills/vault-change/SKILL.md`, `skills/session-handover/SKILL.md`, `skills/delegate-work/SKILL.md`: generic vault workflows; instructions only, no scripts.
 - `plugins/vault-kit/vault-template/`: the files `apply scaffold` writes into a new vault (placeholders `{{vault name}}`, `{{date}}`, `{{private files}}`; files under `90 System/Templates/` keep Obsidian's own `{{date}}` and `{{title}}`).
 - `plugins/vault-kit/practices.md`: the 21-practice checklist (Purpose, Equivalents, version); `survey` reads the ids from its `## N. id` headings and has one detector, with its equivalents, per id in `setup.mjs`.
 - `plugins/vault-kit/tools/graphrag.py`: meaning search over a map (index, ask, hook, session, doctor, brief, summarise, selftest).

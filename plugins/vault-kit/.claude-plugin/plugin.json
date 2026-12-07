@@ -1,6 +1,6 @@
 {
   "name": "vault-kit",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "One skill call takes you from nothing, or your own vault, to a working Claude Code and Obsidian second brain: vault practices and templates, plus the context tooling (rtk, codegraph, context-mode, graphify, local meaning search).",
   "author": {
     "name": "vault-kit contributors"
