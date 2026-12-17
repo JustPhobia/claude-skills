@@ -452,11 +452,12 @@ const missingForRoles = (vault) => scaffoldItems(vault, undefined).map((i) => i.
 // ---------- guard (real enforcement in the vault's own project settings) ----------
 const HOOK_MARK = 'vault-guard.py';
 const ALLOW = ['Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(ls:*)', 'Bash(grep:*)', 'Bash(find:*)'];
+// Edit(...) also covers the Write tool; Claude Code warns that a Write(path) rule never matches.
 const denyRules = (privs, vault) => (privs ?? []).flatMap((p) => {
   const abs = resolve(vault, expand(p)); const fwd = (x) => x.split(/[\\/]/).join('/');
   const rel = relative(vault, abs); const inVault = rel !== '' && !rel.startsWith('..') && !/^([A-Za-z]:|[\\/])/.test(rel);
   const base = inVault ? `./${fwd(rel)}` : (abs.startsWith(HOME) ? `~${fwd(abs.slice(HOME.length))}` : `/${fwd(abs)}`);
-  return ['Read', 'Edit', 'Write'].flatMap((t) => [`${t}(${base})`, `${t}(${base}/**)`]);
+  return ['Read', 'Edit'].flatMap((t) => [`${t}(${base})`, `${t}(${base}/**)`]);
 });
 function guardSettings(o, vault) {
   const file = join(vault, '.claude', 'settings.json');
